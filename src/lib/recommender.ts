@@ -94,16 +94,20 @@ function preferredLanguage(dramas: Drama[]): "ko" | "zh" | undefined {
   return kr >= cn ? "ko" : "zh";
 }
 
-let genreCache: { idToName: Map<number, string>; nameToId: Map<string, number> } | null = null;
+// TMDB data may not be cached for more than 6 months, and the server can run
+// for months, so the genre list expires after a week.
+const GENRE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+let genreCache: { idToName: Map<number, string>; nameToId: Map<string, number>; fetchedAt: number } | null = null;
 
 async function getGenreMaps() {
-  if (genreCache) return genreCache;
+  if (genreCache && Date.now() - genreCache.fetchedAt < GENRE_CACHE_TTL_MS) return genreCache;
 
   try {
     const { data } = await tmdb.get<{ genres: TmdbGenre[] }>("/genre/tv/list");
     genreCache = {
       idToName: new Map(data.genres.map((g) => [g.id, g.name] as const)),
       nameToId: new Map(data.genres.map((g) => [g.name.toLowerCase(), g.id] as const)),
+      fetchedAt: Date.now(),
     };
   } catch (err) {
     console.warn("TMDB genre list fetch failed:", err instanceof Error ? err.message : err);

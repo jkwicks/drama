@@ -157,7 +157,7 @@ Where they appear: the app footer and **Settings › About** (Phase 4.2). Until 
 | Copy | Retention | Note |
 |---|---|---|
 | In-memory provider cache (`catalog.ts`) | 6 hours | Fine |
-| In-memory genre cache (`recommender.ts`) | **Lifetime of the server process** | The launchd service can run for months, so give it a TTL of 1 week or less (Phase 2.1 / 6.4). |
+| In-memory genre cache (`recommender.ts`) | 1 week (Phase 2.1) | Fine. Before Phase 2 it lasted as long as the server process. |
 | Nightly SQLite backups (`~/DramaBackups`) | 30 days (Phase 0.3) | Fine |
 | Manual JSON exports (Backup & recovery) | Kept for as long as you keep the files | Delete or replace exports more than 6 months old, or re-export after a refresh. |
 | `.run/drama-before-recovery-2026-10-05.db` | Indefinite | Delete once Phase 0 backups exist, and **by 25 Feb 2027 at the latest**. |

@@ -87,7 +87,8 @@ test('Search distinguishes empty results from failures and configures HTTP timeo
   let fail = false;
   const api = load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    axios: { create(options) {
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined },
+    axios: { defaults: {}, getAdapter: () => undefined, create(options) {
       assert.equal(options.timeout, 10000);
       return { get: async () => { if (fail) throw new Error('Outage'); return { data: { results: [] } }; } };
     } }, '@/lib/tmdb-image': {}, '@/lib/streaming-preferences': streaming,

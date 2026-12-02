@@ -1,16 +1,23 @@
 import axios from "axios";
 import { getStreamingPreferences } from "@/lib/streaming-preferences";
 import { tmdbApiKey } from "@/lib/env";
+import { createTmdbRequester } from "@/lib/tmdb-request";
 
 // Throws at import (and at startup, via src/instrumentation.ts) if the key is missing.
 export const TMDB_API_KEY = tmdbApiKey();
 
+const faultRate = Number(process.env.TMDB_FAULT_RATE) || 0;
+if (faultRate > 0) console.warn(`TMDB_FAULT_RATE=${faultRate}: failing that share of watch-provider requests on purpose.`);
+
+// Every request through this client gets retries, backoff and the
+// 8-requests-at-once limit (see tmdb-request.ts). The timeout is per attempt.
 export const tmdb = axios.create({
   timeout: 10000,
   baseURL: "https://api.themoviedb.org/3",
   params: {
     api_key: TMDB_API_KEY,
   },
+  adapter: createTmdbRequester(axios.getAdapter(axios.defaults.adapter), { faultRate }),
 });
 
 export interface EnrichedDramaData {
