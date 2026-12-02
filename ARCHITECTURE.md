@@ -43,13 +43,41 @@ Backups: `scripts/backup-db.sh` (`npm run db:backup`) uses SQLite's online backu
 
 `src/lib/prisma.ts` constructs Prisma Client using `@prisma/adapter-better-sqlite3` with `fileMustExist: true`, so a wrong path fails instead of creating an empty library. Generated code lives in `src/generated/prisma` (gitignored; `postinstall` runs `prisma generate`); migrations live in `prisma/migrations`. The CLI loads `.env` through `prisma.config.ts`.
 
-The `Drama` model contains a unique optional TMDB ID; titles/country/overview/artwork; genres and cast; watch status, rating, liked and completion date; ordering; airing signals; region-tagged streaming JSON and sync timestamps; watched-season numbers; creation/update timestamps; and a nullable `removedAt`. Active queries exclude removed records. Removal is reversible; re-adding a removed TMDB title restores it. There is no permanent removal flow.
+The `Drama` model contains a unique optional TMDB ID; titles/country/overview/artwork; genres and cast; watch status, rating, liked and completion date; ordering; airing signals; region-tagged streaming JSON and sync timestamps; watched-season numbers; creation/update timestamps; and a nullable `removedAt`. Active queries exclude removed records. Removal is reversible. There is no permanent removal flow.
+
+**Server actions return results.** Every action in `src/app/actions.ts` returns `ActionResult<T>` (`src/lib/action-result.ts`): `{ ok: true, data }` or `{ ok: false, error }`. Next.js strips the message from errors thrown by production server actions, so actions never let one escape:
+
+- Validation and business failures throw `ActionError` inside `runAction`. Its message is written for the user and is returned as is, e.g. "Backup row 12 (“Title”): invalid date in lastWatched".
+- Anything else is logged on the server and returned as a generic message. Prisma's "record not found" and "unique constraint" errors get specific wording.
+- Clients call `unwrap(result)` inside their existing try/catch. `useMutationFeedback().fail(retry, error)` shows the message with a Retry button; a thrown non-`ActionError` means the server couldn't be reached.
+
+**Adding never overwrites tracking data.**
+
+- `addDramaFromTmdb` leaves an active title untouched and returns `{ alreadyInLibrary: true, id, status }`. It checks before calling TMDB, then again inside the write transaction.
+- A removed title is restored with the requested status and a fresh `sortOrder` (end of queue, or top with `topOfQueue`), computed in the same transaction. It keeps its stored metadata and completion date.
+- `bulkCommitBackfill` skips active titles (`skippedIds`). It restores removed ones as Completed with the entered date, or keeps their old date if none is entered.
+- `/api/tmdb/search` adds each result's active library record, so Quick Add and Backfill show "In library" before you tap anything.
+
+**Completion dates.**
+
+- Status and season actions fill in `lastWatched` only when it is empty, as part of the write's `where` clause. A rewatch therefore keeps the first completion date; Edit can still change it.
+- Clearing the last season entry leaves the show's status unchanged.
+- `setDramaStatusAndLiked` changes `liked` only when given one, so Browse's "Plan to Watch" keeps a like.
+
+**Date-only values** (completion dates, air dates) are stored as UTC midnight and shown with `timeZone: "UTC"` through `src/lib/date.ts`, in day-month order (`en-AU`):
+
+- `formatDateOnly` formats them.
+- `monthYearToDate` builds the first of a month.
+- `todayDateOnly` turns the Mac's local calendar date into a date-only value.
+- `localDateString` gives "today" for TMDB date queries.
+
+`toISOString()` is never used for "today", because the UTC date is still yesterday during an Australian morning.
 
 Status/rating/likes and season updates use validated server actions and mutation feedback. Season completion uses compare-and-swap retries to prevent lost changes. Plan-to-watch sorting uses a transaction and dnd-kit pointer/keyboard sensors; only its dedicated handle suppresses touch scrolling.
 
 Replacing a TMDB match enriches strictly before updating metadata. User status/rating/likes/date survive; old season and airing signals reset. The unique TMDB constraint rejects a collision with another record. Completion dates can be corrected or cleared independently.
 
-Backup export serializes every record, including removed titles. Import validates its version, field types, enums, bounds, dates and duplicate identities before a transaction. Duplicates match by ID or TMDB ID and can be skipped or replaced. Transaction failures roll back the batch. Browser settings are not part of the export.
+Backup export serializes every record, including removed titles. Import validates its version, field types, enums, bounds, dates and duplicate identities before a transaction. A problem is reported with its row number and title. Duplicates match by ID or TMDB ID and can be skipped or replaced. Transaction failures roll back the batch. Browser settings are not part of the export.
 
 The former unused `TMDBConfig` model is removed by the recovery migration. TMDB credentials come only from `TMDB_API_KEY`.
 

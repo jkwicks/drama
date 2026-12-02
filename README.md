@@ -57,6 +57,11 @@ The plist templates live in `scripts/launchd/`. `install.sh` fills in this folde
 ## Using the library
 
 - Add Drama is available on Library, Browse and Upcoming. Show details also offer Add to library or Start watching.
+- Adding never changes a title you already track. Search results you already have show "In library · Completed" (or another status) instead of add buttons. If a title was added elsewhere in the meantime, you see "Already in your library (…)" and nothing is written. Adding a removed title restores it at the end of the queue, keeping its rating, like and completion date.
+- Browse cards show a Watching or Dropped badge instead of add buttons for those titles. "Plan to Watch" on Browse keeps your like.
+- Completion dates are kept from the first time a title is completed: finishing a rewatch, or completing a season, doesn't replace an existing date. Change it with Edit / remove. Cards show "Completed 1 Mar 2026".
+- Backfill skips titles already in your library ("Already in library: edit its date from the card"). A removed title is restored with the date you enter, or its old date if you leave the date blank.
+- When a change fails, the message says why (for example, a TMDB outage or "Backup row 12: …") and offers Retry.
 - Library has separate country/status filters, counts and title/rating/completion-date sorting. Searches, filters, sort and pagination are stored in the URL for bookmarking and browser navigation.
 - In Plan to Watch with all countries and no search, use the drag handle to reorder. Focus the handle, press Space, move with arrows, then Space to save or Escape to cancel.
 - Edit / remove on a card corrects completion dates or replaces a TMDB match. Replacing a match keeps your rating, likes, status and date, but resets season/airing data for the old show. A match already used by another title is rejected.
@@ -102,4 +107,4 @@ Schema changes belong in `prisma/migrations`; run `prisma generate` after applyi
 
 TMDB requests have a 10-second timeout. Catalog/upcoming failures offer retries. Search filters and sorts can apply to the current upstream TMDB page; pagination remains available even when a filtered page is empty. Physical touch gestures still need device verification.
 
-Season tracking: open a show’s details and choose Unplanned, Plan to Watch, Watching, Completed or Dropped for each season. Cards show season summaries; status filters include matching seasons, so S1 completed / S2 planned appears in both Completed and Plan to Watch. Season updates set the current show status (Watching first, then planned, completed, dropped). Existing watched-season checks remain completed; new seasons stay unplanned.
+Season tracking: open a show’s details and choose Unplanned, Plan to Watch, Watching, Completed or Dropped for each season. Cards show season summaries; status filters include matching seasons, so S1 completed / S2 planned appears in both Completed and Plan to Watch. Season updates set the current show status (Watching first, then planned, completed, dropped). Clearing the last season leaves the show's status as it was. Existing watched-season checks remain completed; new seasons stay unplanned.

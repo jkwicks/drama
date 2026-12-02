@@ -64,3 +64,71 @@ In production, Next.js strips the message from errors thrown in server actions.
 - [ ] Browse: a liked, completed show tapped "Plan to Watch" keeps its heart.
 - [ ] Edit a completion date to the 1st of a month. The card, the Rewatch dialog and the Edit dialog all show the same date.
 - [ ] With the production build running, import a corrupted backup. The specific error appears in the dialog.
+
+## Progress
+
+- [x] 1.1 Adding never overwrites an active title (`b5db86b`)
+- [x] 1.2 Backfill skips titles already in the library (`1116320`)
+- [x] 1.3 Keep the first completion date (`4eda36a`)
+- [x] 1.4 Clearing seasons never downgrades a show (`2cae856`)
+- [x] 1.5 Browse cards keep your likes and show your status (`ec69586`)
+- [x] 1.6 One date convention (`b846bf3`)
+- [x] 1.7 Actions return errors instead of throwing (`cf6a0ef`)
+- [ ] Manual checks (below)
+
+## Session notes
+
+### 2 December 2026
+
+Branch `v2-phase-1`, based on the unmerged `v2-phase-0`. Not merged. `npm run verify` passes: 59 tests, lint, tsc, `prisma validate` and the build.
+
+**Order:** tasks were done 1.7 → 1.6 → 1.1 → 1.2 → 1.3 → 1.4 → 1.5, so every caller was rewritten once for the new return types.
+
+**Done**
+- **1.7:** `src/lib/action-result.ts` provides `ActionResult`, `ActionError`, `runAction`, `unwrap` and `errorMessage`.
+  - Every exported action returns `ActionResult`.
+  - Unexpected errors are logged and reported generically. Prisma P2025 ("no longer in your library") and P2002 ("already in your library") get readable messages.
+  - A TMDB failure during add or replace says it was TMDB.
+  - Backup import names the row and title, e.g. `Backup row 2 (“Title b”): invalid date in lastWatched`, and reports invalid JSON separately.
+  - `useMutationFeedback().fail(retry, error)` shows the returned message. All callers unwrap their results, including ones that previously ignored them (Edit, Rewatch, Suggest next, Backup & recovery, Refresh, Streaming settings, the Undo bar).
+- **1.6:** `date.ts` provides `monthYearToDate` (UTC), `formatDateOnly`, `todayDateOnly`, `localDateString` and a UTC-based `formatEstimatedDate`.
+  - Applied in `setCompletionDate`, Rewatch, the airing estimate and `discover.ts`.
+  - Tests run under Los Angeles, Seoul and Sydney `TZ`, in child processes.
+- **1.1:** An active title is never changed (`{ alreadyInLibrary: true, id, status }`). This is checked before TMDB, so it also works during an outage, and checked again in the transaction.
+  - A removed title is restored with a fresh `sortOrder`, computed in the write transaction, and keeps its metadata, like and date.
+  - All six callers show "Already in your library (…)". Show details reloads the saved record.
+- **1.2:** `skippedIds` / `skipped` added to the backfill result.
+  - The dialog shows "Already in library: edit its date from the card" for tracked search results, skipped confirms and skipped Paste List entries.
+- **1.3:** `lastWatched` is filled only when empty, by `setDramaStatus`, `setDramaStatusAndLiked` and `setSeasonStatus`. The check is in the write's `where`, so it is atomic.
+- **1.4:** An empty season map leaves `status` unwritten. Regression test included.
+- **1.5:** `liked` is optional in `setDramaStatusAndLiked`. Browse shows Watching/Dropped badges.
+- **Docs:** `ARCHITECTURE.md` and `README.md` updated. No new data source or stored TMDB data, so `data-sources-and-terms.md` is unchanged.
+- **Smoke test:** a dev server on port 3101 against a copy of the library served `/`, `/browse` and `/upcoming`. Search returned library status, and cards showed completion dates. No server errors.
+
+**Deviations from the plan**
+- **Time zone:** the Mac runs on AEDT (UTC+11), not a US time zone. The data check on a copy of the library (`select title, lastWatched …`) found 210 dated titles:
+  - 202 are afternoon timestamps from the 25 Aug 2026 import, plus one from 5 Oct 2026;
+  - 8 are already UTC midnight;
+  - none are local midnight.
+  Under UTC display all show the intended day, so **no data migration was needed**. Before and after are identical because nothing was rewritten.
+- **"Today" completion dates** are stored as the Mac's local calendar date at UTC midnight (`todayDateOnly`), not `new Date()`. Otherwise a show finished at 9am on 3 Dec AEDT would display as 2 Dec.
+- **Season completion:** `setSeasonStatus` had the same "set to now every time" bug as 1.3, and gets the same fix.
+- **Restore during Backfill:** with no date entered, a removed title keeps its old date rather than clearing it.
+- **Card date (your choice):** cards now show "Completed 1 Mar 2026"; there was no date on the card before.
+- **Search badges (your choice):** `/api/tmdb/search` adds each result's active library record, so Quick Add and Backfill show the status before you tap. If that database lookup fails, results still come back without badges, and the server-side check still prevents overwrites.
+- **Date format:** date-only values use day-month order (`en-AU`), e.g. "1 Mar 2026" and "5 January 2030", where they were "Mar 1, 2026" before. The streaming "as of" tooltip is a timestamp and still uses `en-US`.
+- **Revalidation:** adds and backfills now revalidate the layout (`revalidatePath("/", "layout")`), so Browse and Upcoming also refresh.
+- **Unchanged on purpose:** the `prisma/seed.ts` dates already use UTC midnight.
+
+**Open items**
+1. Run the manual checks below. The production-mode import check needs a production build. Without touching the live library, you can do it with:
+   ```sh
+   sqlite3 dev.db ".backup /tmp/drama-check.db"
+   npm run verify   # leaves a production build in .next-verify
+   DATABASE_URL=file:/tmp/drama-check.db NEXT_DIST_DIR=.next-verify npx next start -H 0.0.0.0 -p 3100
+   ```
+   Then open `http://<mac-ip>:3100` on the phone.
+2. Setting a season (e.g. S1 Watching) still changes the show's status, as an explicit choice. Clearing it afterwards keeps that new status; it can't return to the earlier one without history. Phase 3 resolves this.
+3. Browse's "Watched" button still sends `liked: false`, as an explicit "watched, not liked" choice; only "Plan to Watch" was changed. Phase 4 replaces these buttons.
+4. Phase 0's open items still apply, in particular installing the real `com.drama.server` agent.
+5. Tick Phase 1 in the plans `README.md` once the manual checks pass.
