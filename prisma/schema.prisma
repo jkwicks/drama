@@ -83,5 +83,35 @@ model Drama {
 
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
+
+  // Cast with TMDB person IDs (Phase 2.8). `cast` above stays filled until
+  // Phase 6 switches the cards and recommender over.
+  credits       DramaCredit[]
+}
+
+// A TMDB person (cast member). TMDB data: refreshed within 6 months, and not
+// included in backups (rebuilt by refresh).
+model Person {
+  id          Int           @id // TMDB person ID
+  name        String
+  profilePath String?
+  fetchedAt   DateTime
+  credits     DramaCredit[]
+}
+
+// A cast member of a library title, from /tv/{id}/aggregate_credits: the top
+// 20 by TMDB billing order. Replaced as a whole on add and refresh; follows
+// the drama's sync date for TMDB's 6-month limit.
+model DramaCredit {
+  dramaId      String
+  personId     Int
+  character    String?
+  order        Int // TMDB billing order
+  episodeCount Int?
+  drama        Drama  @relation(fields: [dramaId], references: [id], onDelete: Cascade)
+  person       Person @relation(fields: [personId], references: [id])
+
+  @@id([dramaId, personId])
+  @@index([personId])
 }
 

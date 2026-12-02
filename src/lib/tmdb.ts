@@ -44,6 +44,51 @@ export interface EnrichedDramaData {
   originCountry: string | null;
   /** TMDB's current English name; refresh uses it to replace a non-Latin title. */
   tmdbName: string | null;
+  /** Top cast with TMDB person IDs (for DramaCredit); null on the non-strict fallback. */
+  credits: CreditEntry[] | null;
+}
+
+export interface CreditEntry {
+  personId: number;
+  name: string;
+  profilePath: string | null;
+  character: string | null;
+  order: number;
+  episodeCount: number | null;
+}
+
+/** How many cast members are stored per title (by TMDB billing order). */
+export const MAX_STORED_CREDITS = 20;
+
+/**
+ * The top cast from /tv/{id}/aggregate_credits, in billing order, one entry
+ * per person. A person with several roles is listed under the role they
+ * played in the most episodes. Main and supporting roles aren't told apart.
+ */
+export function creditsFromTmdb(
+  cast: TmdbAggregateCastMember[] | undefined | null,
+  limit = MAX_STORED_CREDITS,
+): CreditEntry[] {
+  const seen = new Set<number>();
+  const credits: CreditEntry[] = [];
+  for (const member of [...(cast ?? [])].sort((a, b) => a.order - b.order)) {
+    if (!Number.isSafeInteger(member.id) || member.id <= 0 || !member.name || seen.has(member.id)) continue;
+    seen.add(member.id);
+    const role = [...(member.roles ?? [])].sort((a, b) => (b.episode_count ?? 0) - (a.episode_count ?? 0))[0];
+    // TMDB's total is sometimes 0; the roles' own counts are the fallback.
+    const episodes = member.total_episode_count ||
+      (member.roles ?? []).reduce((sum, r) => sum + (r.episode_count ?? 0), 0);
+    credits.push({
+      personId: member.id,
+      name: member.name,
+      profilePath: member.profile_path ?? null,
+      character: role?.character?.trim() || null,
+      order: Number.isSafeInteger(member.order) ? member.order : credits.length,
+      episodeCount: Number.isSafeInteger(episodes) && (episodes as number) > 0 ? episodes : null,
+    });
+    if (credits.length >= limit) break;
+  }
+  return credits;
 }
 
 interface TmdbSearchResultItem {
@@ -152,6 +197,7 @@ export async function getDramaDetailsByTmdbId(
       altTitles: null,
       originCountry: null,
       tmdbName: null,
+      credits: null,
     };
   }
 }
@@ -235,6 +281,7 @@ function enrichFromBundle(
     altTitles: serializeAltTitles(bundle.alternative_titles?.results, [base.title, bundle.name, bundle.original_name]),
     originCountry: originCountryFrom(bundle.origin_country),
     tmdbName: bundle.name || null,
+    credits: creditsFromTmdb(bundle.aggregate_credits?.cast),
   };
 }
 
@@ -489,6 +536,7 @@ function bareDrama(title: string, country: "KR" | "CN"): EnrichedDramaData {
     altTitles: null,
     originCountry: null,
     tmdbName: null,
+    credits: null,
   };
 }
 

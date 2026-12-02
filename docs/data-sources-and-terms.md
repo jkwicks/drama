@@ -65,7 +65,7 @@ Work through this list at each review, then add a row to the [review log](#7-rev
 | `/genre/tv/list` | Recommender | In use |
 | `/watch/providers/regions`, `/watch/providers/tv` | Streaming settings | In use |
 | `/tv/{id}/alternative_titles` | Library search by other titles | In use since Phase 2.6, appended to `/tv/{id}` |
-| `/tv/{id}/aggregate_credits` | Cast with TMDB person IDs | Planned (Phase 2.8) |
+| `/tv/{id}/aggregate_credits` | Cast with TMDB person IDs (top 20 per library title, stored in `Person`/`DramaCredit`) and the Show details cast | In use since Phase 2.8, appended to `/tv/{id}` |
 | `/tv/{id}/recommendations`, `/tv/{id}/similar` | "Similar" on title pages | Planned (Phase 4.3) |
 | `/person/{id}` with `append_to_response=tv_credits,external_ids` | Actor pages | Planned (Phase 4.8) |
 

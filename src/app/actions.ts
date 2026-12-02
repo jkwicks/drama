@@ -9,7 +9,7 @@ import {
   getDramaDetailsByTmdbId,
   type DramaSuggestion,
 } from "@/lib/tmdb";
-import { syncDramaFromTmdb } from "@/lib/library-sync";
+import { replaceDramaCredits, syncDramaFromTmdb } from "@/lib/library-sync";
 import { monthYearToDate, todayDateOnly } from "@/lib/date";
 import { serializeWatchProviders } from "@/lib/watch-providers";
 import { serializeTmdbSeasons, validateTmdbSeasons } from "@/lib/tmdb-seasons";
@@ -258,6 +258,7 @@ export async function addDramaFromTmdb(
             ...(liked !== undefined && { liked }),
           },
         }));
+        if (enriched.credits) await replaceDramaCredits(tx, id, enriched.credits, new Date());
       }
       if (topOfQueue) await moveToTopOfQueue(tx, id);
       return { alreadyInLibrary: false, id, restored: Boolean(current) };
@@ -339,7 +340,8 @@ export async function bulkCommitBackfill(
             });
           } else {
             if (!enriched) throw new Error("Title disappeared during backfill");
-            await tx.drama.create({ data: { ...newDramaData(enriched, region), status: WatchStatus.COMPLETED, lastWatched, sortOrder } });
+            const { id } = await tx.drama.create({ data: { ...newDramaData(enriched, region), status: WatchStatus.COMPLETED, lastWatched, sortOrder } });
+            if (enriched.credits) await replaceDramaCredits(tx, id, enriched.credits, new Date());
           }
           return "saved" as const;
         });
@@ -446,15 +448,21 @@ export async function replaceDramaMatch(id: string, suggestion: DramaSuggestion)
   return runAction("replaceDramaMatch", async () => {
     validId(id); validSuggestion(suggestion);
     const enriched = await enrichFromTmdb(suggestion);
-    const { watchProviders, airing: _airing, tmdbName: _tmdbName, tmdbSeasons, ...metadata } = enriched;
+    const { watchProviders, airing: _airing, tmdbName: _tmdbName, tmdbSeasons, credits, ...metadata } = enriched;
     void _airing; void _tmdbName;
-    await prisma.drama.update({ where: { id }, data: {
-      ...metadata, tmdbSeasons: serializeTmdbSeasons(tmdbSeasons),
-      watchProviders: serializeWatchProviders(watchProviders, (await getStreamingPreferences()).region),
-      watchProvidersSyncedAt: new Date(), watchedSeasons: null, seasonStatuses: null,
-      nextEpisodeAirDate: null, nextEpisodeNumber: null, lastEpisodeAirDate: null,
-      seasonEpisodeCount: null, tmdbShowStatus: null, airingSyncedAt: null,
-    } });
+    const region = (await getStreamingPreferences()).region;
+    const syncedAt = new Date();
+    await prisma.$transaction(async (tx) => {
+      await tx.drama.update({ where: { id }, data: {
+        ...metadata, tmdbSeasons: serializeTmdbSeasons(tmdbSeasons),
+        watchProviders: serializeWatchProviders(watchProviders, region),
+        watchProvidersSyncedAt: syncedAt, watchedSeasons: null, seasonStatuses: null,
+        nextEpisodeAirDate: null, nextEpisodeNumber: null, lastEpisodeAirDate: null,
+        seasonEpisodeCount: null, tmdbShowStatus: null, airingSyncedAt: null,
+      } });
+      // The old match's cast belongs to a different show.
+      if (credits) await replaceDramaCredits(tx, id, credits, syncedAt);
+    });
     revalidatePath("/", "layout");
   });
 }

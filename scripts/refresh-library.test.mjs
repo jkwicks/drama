@@ -53,13 +53,34 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false,
   const rows = [1, 2].map(id => ({ ...old, id: String(id), tmdbId: id, title: `Show ${id}`, country: 'KR', status, ...rowOverrides }));
   const before = rows.map(row => ({ ...row }));
   let revalidated = false;
-  const prisma = { drama: {
-    findMany: async () => rows,
-    update: async ({ where, data }) => {
-      if (failDatabase && where.id === '1') throw new Error('Write failed');
-      Object.assign(rows.find(row => row.id === where.id), data);
+  const people = new Map();
+  let credits = [{ dramaId: '1', personId: 99, order: 0 }, { dramaId: '2', personId: 99, order: 0 }];
+  const prisma = {
+    drama: {
+      findMany: async () => rows,
+      update: async ({ where, data }) => {
+        Object.assign(rows.find(row => row.id === where.id), data);
+      },
     },
-  } };
+    person: { upsert: async ({ where, create, update }) => { people.set(where.id, { ...(people.get(where.id) ?? create), ...update }); } },
+    dramaCredit: {
+      deleteMany: async ({ where }) => { credits = credits.filter(credit => credit.dramaId !== where.dramaId); },
+      createMany: async ({ data }) => {
+        if (failDatabase && data[0].dramaId === '1') throw new Error('Write failed');
+        credits.push(...data);
+      },
+    },
+    // All-or-nothing, like the real transaction.
+    async $transaction(callback) {
+      const snapshot = { rows: rows.map(row => ({ ...row })), credits: [...credits] };
+      try { return await callback(prisma); }
+      catch (error) {
+        snapshot.rows.forEach((row, index) => { for (const key of Object.keys(rows[index])) delete rows[index][key]; Object.assign(rows[index], row); });
+        credits = snapshot.credits;
+        throw error;
+      }
+    },
+  };
   const enums = { WatchStatus: { WATCHING: 'WATCHING' } };
   const sync = load('src/lib/library-sync.ts', {
     '@/lib/prisma': { prisma }, '@/lib/tmdb': tmdb, '@/generated/prisma/enums': enums,
@@ -80,7 +101,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false,
   });
   const { data: result } = await actions.refreshLibrary();
   assert.equal(revalidated, true);
-  return { rows, before, result, tmdb, requests };
+  return { rows, before, result, tmdb, requests, people, credits: () => credits };
 }
 
 for (const failure of ['request', 'partial']) {
@@ -147,4 +168,19 @@ test('Refresh stores alternative titles and origin, and swaps a non-Latin title 
   assert.equal(kept.rows[0].title, 'My Own Title');
   const stillChinese = await scenario(null, 'PLAN_TO_WATCH', false, { title: '春日恋曲' }, { ...titles, name: '春日恋曲' });
   assert.equal(stillChinese.rows[0].title, '春日恋曲');
+});
+
+test('Refresh replaces the cast with TMDB person IDs, in billing order', async () => {
+  const { credits, people } = await scenario(null);
+  const show1 = credits().filter(credit => credit.dramaId === '1');
+  assert.deepEqual(show1.map(credit => [credit.personId, credit.order]), [[6, 0], [7, 1]]);
+  assert.equal(people.get(6).name, 'New actor');
+  assert.ok(people.get(6).fetchedAt instanceof Date);
+});
+
+test('A failed cast write rolls back the whole title, including its old cast', async () => {
+  const { rows, before, credits } = await scenario(null, 'PLAN_TO_WATCH', true);
+  assert.deepEqual(rows[0], before[0]);
+  assert.deepEqual(credits().filter(credit => credit.dramaId === '1').map(credit => credit.personId), [99]);
+  assert.deepEqual(credits().filter(credit => credit.dramaId === '2').map(credit => credit.personId), [6, 7]);
 });

@@ -181,3 +181,18 @@ test('Country filter splits Chinese titles by origin, and unrefreshed ones stay 
   assert.equal(titles.originCountryFrom(['HK', 'CN']), 'HK');
   assert.equal(titles.originCountryFrom([]), null);
 });
+
+test('Cast: the top 20 by billing order, one entry per person, with the main role', () => {
+  const api = tmdbWith([]);
+  const cast = Array.from({ length: 25 }, (_, i) => ({ id: 100 + i, name: `Actor ${i}`, order: 24 - i, profile_path: i === 0 ? '/a.jpg' : null, total_episode_count: 16, roles: [] }));
+  cast.push({ id: 124, name: 'Duplicate', order: -1, roles: [] });
+  cast.push({ id: 7, name: 'Lead', order: -2, profile_path: null, total_episode_count: 0,
+    roles: [{ character: 'Cameo', episode_count: 1 }, { character: ' Kim Do-hyun ', episode_count: 15 }] });
+  const credits = api.creditsFromTmdb(cast);
+  assert.equal(credits.length, 20);
+  assert.deepEqual(JSON.parse(JSON.stringify(credits[0])), { personId: 7, name: 'Lead', profilePath: null, character: 'Kim Do-hyun', order: -2, episodeCount: 16 });
+  assert.equal(credits[1].personId, 124); // the duplicate's first (best-billed) entry wins
+  assert.equal(new Set(credits.map(credit => credit.personId)).size, 20);
+  assert.ok(credits.every((credit, i) => i === 0 || credit.order >= credits[i - 1].order));
+  assert.equal(api.creditsFromTmdb(undefined).length, 0);
+});
