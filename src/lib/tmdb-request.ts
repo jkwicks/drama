@@ -28,6 +28,8 @@ export interface TmdbRequestOptions {
    * Injected failures go through the normal retry path.
    */
   faultRate?: number;
+  /** Which request paths TMDB_FAULT_RATE fails (TMDB_FAULT_PATH, a regular expression). Default: per-title watch providers. */
+  faultPath?: RegExp;
 }
 
 interface RequestConfigLike {
@@ -91,6 +93,7 @@ export function createTmdbRequester<C extends RequestConfigLike, R>(
   const random = options.random ?? Math.random;
   const log = options.log ?? ((message: string) => console.error(message));
   const faultRate = Math.min(Math.max(options.faultRate ?? 0, 0), 1);
+  const faultPath = options.faultPath ?? PROVIDER_PATH;
 
   let active = 0;
   const waiting: (() => void)[] = [];
@@ -110,7 +113,7 @@ export function createTmdbRequester<C extends RequestConfigLike, R>(
   }
 
   function send(config: C): Promise<R> {
-    if (faultRate > 0 && PROVIDER_PATH.test(config.url ?? "") && random() < faultRate) {
+    if (faultRate > 0 && faultPath.test(config.url ?? "") && random() < faultRate) {
       return Promise.reject(Object.assign(new Error("Injected TMDB failure (TMDB_FAULT_RATE)"), {
         response: { status: 503, headers: {} },
       }));

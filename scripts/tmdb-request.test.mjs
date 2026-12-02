@@ -155,6 +155,12 @@ test('TMDB_FAULT_RATE fails only per-title provider lookups', async () => {
   assert.deepEqual(calls, ['/tv/1', '/watch/providers/tv']);
 });
 
+test('TMDB_FAULT_PATH points fault injection at other requests', async () => {
+  const { request } = requester(async () => 'ok', { faultRate: 1, faultPath: /^\/discover\/tv/, random: () => 0 });
+  assert.equal(await request({ url: '/tv/1/watch/providers' }), 'ok');
+  await assert.rejects(() => request({ url: '/discover/tv' }), (error) => error.response.status === 503);
+});
+
 test('tmdb.ts sends every request through the requester', async () => {
   let created;
   const tmdb = load('src/lib/tmdb.ts', {

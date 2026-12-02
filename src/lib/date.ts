@@ -63,3 +63,8 @@ export function watchingUpdatedLabel(
   const oldest = Math.min(...watching.map((d) => d.airingSyncedAt!.getTime()));
   return `Watching shows updated ${formatTimeAgo(new Date(oldest), now)}`;
 }
+
+/** A date-only air date with its weekday, e.g. "Thu 5 Dec". */
+export function formatAirDay(date: Date): string {
+  return date.toLocaleDateString(DATE_LOCALE, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+}

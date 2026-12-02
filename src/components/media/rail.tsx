@@ -17,10 +17,10 @@ const ITEM_WIDTH = {
 function RailHeader({ title, seeAllHref, id, children }: { title: string; seeAllHref?: string; id: string; children?: React.ReactNode }) {
   return (
     <div className="flex items-end justify-between gap-3">
-      <h2 id={id} className="font-display text-display-sm font-semibold">{title}</h2>
-      <div className="flex items-center gap-1">
+      <h2 id={id} className="min-w-0 font-display text-display-sm leading-tight font-semibold text-balance">{title}</h2>
+      <div className="flex shrink-0 items-center gap-1">
         {children}
-        {seeAllHref && <Link href={seeAllHref} className="flex min-h-11 items-center rounded-lg px-2 text-sm font-medium text-primary hover:bg-muted">See all</Link>}
+        {seeAllHref && <Link href={seeAllHref} className="flex min-h-11 min-w-11 items-center justify-center rounded-lg px-2 text-sm font-medium whitespace-nowrap text-primary hover:bg-muted">See all</Link>}
       </div>
     </div>
   )
@@ -80,7 +80,7 @@ export function Rail({ title, seeAllHref, kind = "poster", children, className }
   return (
     <section aria-labelledby={id} className={cn("flex flex-col gap-3", className)}>
       <RailHeader title={title} seeAllHref={seeAllHref} id={id}>
-        <span className="hidden gap-1 md:flex">
+        <span className={cn("hidden gap-1", !(edges.start && edges.end) && "md:flex")}>
           <Button variant="ghost" size="icon" aria-label={`Scroll ${title} back`} disabled={edges.start} onClick={() => page(-1)}><ChevronLeftIcon /></Button>
           <Button variant="ghost" size="icon" aria-label={`Scroll ${title} forward`} disabled={edges.end} onClick={() => page(1)}><ChevronRightIcon /></Button>
         </span>

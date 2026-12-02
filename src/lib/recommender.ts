@@ -53,6 +53,8 @@ export interface Recommendation {
   genres: string[];
   cast: string[];
   reasons: string[];
+  /** The library title behind the genre match, for "Because you liked …" (Phase 4.4). */
+  because: string | null;
 }
 
 function tally(values: string[]): Map<string, number> {
@@ -221,8 +223,9 @@ export async function getRecommendations(): Promise<Recommendation[]> {
       const reasons: string[] = [];
 
       const matchedGenre = topGenres.find((g) => genreNames.includes(g));
+      const because = matchedGenre ? genreSourceTitles.get(matchedGenre) ?? null : null;
       if (matchedGenre) {
-        const sourceTitle = genreSourceTitles.get(matchedGenre);
+        const sourceTitle = because;
         reasons.push(
           sourceTitle
             ? `Because you liked ${sourceTitle} & ${matchedGenre}`
@@ -252,6 +255,7 @@ export async function getRecommendations(): Promise<Recommendation[]> {
         genres: genreNames,
         cast: castNames,
         reasons,
+        because,
       };
     })
   );

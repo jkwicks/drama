@@ -9,7 +9,9 @@ import { originCountryFrom, serializeAltTitles } from "@/lib/titles";
 export const TMDB_API_KEY = tmdbApiKey();
 
 const faultRate = Number(process.env.TMDB_FAULT_RATE) || 0;
-if (faultRate > 0) console.warn(`TMDB_FAULT_RATE=${faultRate}: failing that share of watch-provider requests on purpose.`);
+// TMDB_FAULT_PATH (a regular expression) picks other requests to fail, e.g. "^/discover/tv" for the home rails.
+const faultPath = process.env.TMDB_FAULT_PATH ? new RegExp(process.env.TMDB_FAULT_PATH) : undefined;
+if (faultRate > 0) console.warn(`TMDB_FAULT_RATE=${faultRate}: failing that share of ${faultPath ? `requests matching ${faultPath}` : "watch-provider requests"} on purpose.`);
 
 // Every request through this client gets retries, backoff and the
 // 8-requests-at-once limit (see tmdb-request.ts). The timeout is per attempt.
@@ -19,7 +21,7 @@ export const tmdb = axios.create({
   params: {
     api_key: TMDB_API_KEY,
   },
-  adapter: createTmdbRequester(axios.getAdapter(axios.defaults.adapter), { faultRate }),
+  adapter: createTmdbRequester(axios.getAdapter(axios.defaults.adapter), { faultRate, faultPath }),
 });
 
 export interface EnrichedDramaData {
