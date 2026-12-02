@@ -1,0 +1,228 @@
+# Data sources, terms and credits: periodic review
+
+This document records every external data source the app uses, the terms that apply to each, the credits the app must display, the data it stores, and known data-quality limits. **Review it every 6 months**, and never leave more than 12 months between reviews. Terms change, APIs change, and cached data must stay within TMDB's 6-month limit.
+
+| | |
+|---|---|
+| Last reviewed | 2 December 2026 (initial version, written alongside the v2 plan) |
+| **Next review due** | **2 June 2027** (no later than 2 December 2027) |
+| Owner | The app's single user |
+
+> **Action due before the next review:** all 325 active titles were last synced from TMDB between 25 Aug and 6 Oct 2026. TMDB's 6-month limit (see [§2.1](#21-tmdb-the-movie-database)) means every title must be refreshed **by 25 Feb 2027**. Run Library tools → Refresh Library → "Refresh all titles" in January 2027. Do this even if the Phase 2 background refresh is in place, unless it already covers every title (see [§4](#4-what-is-stored-and-how-long)).
+
+---
+
+## 1. Review checklist
+
+Work through this list at each review, then add a row to the [review log](#7-review-log).
+
+1. **Terms.** Re-read each source's terms at the URLs in [§2](#2-sources-and-terms) in a normal browser. Note any change in the source's "Last checked" column. If a change affects the app, add a task to the current plan.
+2. **Unverified items.** Try again to verify anything marked **UNVERIFIED** in §2.
+3. **Credits.** Confirm the credits in [§3](#3-required-credits) are visible in the running app and the wording still matches each source's current requirement.
+4. **Data age.** Run the queries in [§4.3](#43-freshness-queries). No TMDB-derived row may be more than 6 months old. Refresh anything older than 5 months.
+5. **Health.** Run the checks in [§5](#5-operational-health-checks): API key, error rates, background refresh, backups.
+6. **Known issues.** Reread [§6](#6-known-data-limitations-accepted). Remove any that are fixed, and add new ones.
+7. **Dependencies.** Check TMDB's API changelog for deprecations to endpoints listed in §2.1. Run `npm outdated` and plan updates.
+8. **Next date.** Set "Last reviewed" and "Next review due" at the top of this document.
+
+---
+
+## 2. Sources and terms
+
+### 2.1 TMDB (The Movie Database)
+
+| | |
+|---|---|
+| Role | The main source for show metadata, artwork, seasons, airing dates, cast and person data, and streaming availability (supplied to TMDB by JustWatch) |
+| Access | API v3 at `https://api.themoviedb.org/3` with an API key (`TMDB_API_KEY`, server-side only). Images from `https://image.tmdb.org/t/p/…`. |
+| Terms | https://www.themoviedb.org/api-terms-of-use. The page said "last updated October 20, 2023" when read on 2 Dec 2026. |
+| Last checked | 2 Dec 2026 (the terms page was read directly) |
+| Status | **Allowed for this app**: personal and non-commercial use, with the obligations below |
+
+**Clauses that apply** (quoted from the terms as read on 2 Dec 2026):
+
+| Topic | Clause | What it means for this app |
+|---|---|---|
+| Caching | You may not "Cache, for longer than 6 months, any information obtained through or from TMDB or the TMDB APIs." | Every TMDB-derived value stored in the database must be refreshed within 6 months. See [§4](#4-what-is-stored-and-how-long). |
+| Termination | On termination you must "promptly delete or otherwise purge all TMDB Content, including any cached content." | If API access is withdrawn, follow the purge procedure in [§4.4](#44-purge-procedure-if-tmdb-access-ends). |
+| Attribution | You must use the TMDB logo and the notice "This [website, program, service, application, product] uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB." | Display it as in [§3](#3-required-credits). |
+| Commercial use | The licence is non-commercial; "Commercial use requires a commercial agreement." | Fine for this personal app. Re-check if it is ever shared, monetised or made public. |
+| Load | You must not use "an excessive amount of bandwidth" or degrade the service. | Requests are limited to 8 at a time with backoff, and 429 responses are honoured (Phase 2.1). There are no bulk crawls. |
+| Machine learning | Using TMDB content "in connection with, including for training, a machine learning" system is prohibited. | Don't feed library or TMDB data into AI or ML features. Re-check before adding any AI-powered feature. |
+| Derivatives | The restrictions include "Make derivatives of the TMDB APIs or TMDB Content." | Storing, reshaping and displaying data for the app is normal API use. Re-read this clause if the app starts publishing or exporting TMDB data to anyone else. |
+
+**Rate limits:** the terms give no number. TMDB's developer documentation is the place to check current limits (**UNVERIFIED**: not checked on 2 Dec 2026).
+
+**Endpoints used:**
+
+| Endpoint | Used for | Status |
+|---|---|---|
+| `/search/tv` | Add, Search, Backfill, Replace match | In use |
+| `/tv/{id}` | Details, enrichment, airing data | In use |
+| `/tv/{id}/credits` | Cast names | In use; replaced by `aggregate_credits` in Phase 2.8 |
+| `/tv/{id}/watch/providers` | Streaming availability (JustWatch data) | In use |
+| `/discover/tv` | Browse, Upcoming, recommendations; home rails (Phase 4) | In use |
+| `/genre/tv/list` | Recommender | In use |
+| `/watch/providers/regions`, `/watch/providers/tv` | Streaming settings | In use |
+| `/tv/{id}/alternative_titles` | Library search by other titles | Planned (Phase 2.6) |
+| `/tv/{id}/aggregate_credits` | Cast with TMDB person IDs | Planned (Phase 2.8) |
+| `/tv/{id}/recommendations`, `/tv/{id}/similar` | "Similar" on title pages | Planned (Phase 4.3) |
+| `/person/{id}` with `append_to_response=tv_credits,external_ids` | Actor pages | Planned (Phase 4.8) |
+
+### 2.2 JustWatch (streaming availability, via TMDB)
+
+| | |
+|---|---|
+| Role | Streaming availability: which services offer a title for subscription, free, with ads, rent or buy, per region. Default region is **AU**. |
+| Access | **Indirect only**: TMDB's `/watch/providers` endpoints. The app never contacts JustWatch. |
+| Terms | TMDB's watch-provider documentation requires crediting JustWatch as the source of this data. **UNVERIFIED**: this comes from the developer's knowledge of TMDB's documentation and was not re-read on 2 Dec 2026. Confirm the exact wording at the next review. |
+| Status | Allowed through TMDB, with JustWatch credited |
+| Limits | No prices. No direct links into streaming apps (only TMDB's watch-page link). No "date added to service". Data can be incomplete or out of date. |
+
+`justwatch.com` was looked at on 2 Dec 2026 **only as a design reference** for the Phase 4 interface. No content, branding or layout is copied, and nothing is fetched from it.
+
+### 2.3 Wikidata (planned, Phase 4.8)
+
+| | |
+|---|---|
+| Role | Find a show's or actor's MyDramaList and AsianWiki IDs from their TMDB ID, so the app can link to those sites. Possibly also native-script names (Korean, Chinese). |
+| Access | The Wikidata API or SPARQL query service, one lookup per person or title, with the results cached. |
+| Properties | TMDB person ID **P4985**; MyDramaList people ID **P3862**; MyDramaList title ID **P3868**; AsianWiki ID **P10275**. These were confirmed on Wikidata on 2 Dec 2026. For shows, the lookup also needs the TMDB TV series ID property, believed to be **P4983** (**UNVERIFIED**: confirm before implementing). |
+| Terms | Wikidata's structured data is CC0 (public domain dedication): no attribution required, though a credit is courteous. Wikimedia's User-Agent policy asks automated clients to send a descriptive User-Agent; whether it includes contact details is the owner's choice. **UNVERIFIED**: the licence and policy pages were not re-read on 2 Dec 2026. |
+| Status | Allowed, subject to the User-Agent policy |
+| Limits | Not every actor or show has these IDs. Link buttons only appear where Wikidata has them. |
+
+### 2.4 MyDramaList
+
+| | |
+|---|---|
+| Role | **Link-out only.** "View on MyDramaList" buttons on actor and title pages, using IDs from Wikidata. |
+| Access | **None.** The app must not fetch, scrape or proxy MyDramaList pages or APIs, including through unofficial scraper APIs. |
+| Terms | https://mydramalist.com/terms. **UNVERIFIED**: it returned HTTP 403 to an automated request on 2 Dec 2026. |
+| robots.txt (checked 2 Dec 2026) | Blocks AI and training crawlers (GPTBot, ClaudeBot, CCBot, Google-Extended and others) completely. For all other crawlers it allows `/` but disallows paths including `/v1/*` (apparently its API), `/edit/*`, `/add/*`, `/admin/*`. |
+| Official API | **UNVERIFIED**: the API pages returned HTTP 403. Check in a browser whether an official API exists and on what terms. |
+| Status | **Link-out only.** Do not pull data unless an official API with suitable terms is confirmed and recorded here. |
+| Why | The terms are unknown. The content (biographies, ratings, reviews) is the site's own. Bot protection blocks server requests anyway, so scraping would be fragile as well as risky. |
+
+### 2.5 AsianWiki
+
+| | |
+|---|---|
+| Role | **Link-out only.** "View on AsianWiki" buttons, using IDs from Wikidata (P10275). |
+| Access | **None.** No fetching or scraping. |
+| Terms and licence | **UNVERIFIED**: the home page, `robots.txt` and `api.php` all returned HTTP 403 to automated requests on 2 Dec 2026. Check the site footer in a browser for its copyright or licence. |
+| Status | **Link-out only.** Reconsider only if its licence is confirmed to allow reuse (for example a Creative Commons licence) and an allowed access method is recorded here. |
+
+### 2.6 Other external resources
+
+| Resource | Use | Notes |
+|---|---|---|
+| Google Fonts (Geist) via `next/font` | Fonts | Downloaded at build time and served by the app itself; no requests at runtime. The fonts are licensed under the SIL Open Font License. |
+| npm packages | Code dependencies | Licences checked as part of dependency updates. |
+
+---
+
+## 3. Required credits
+
+Where they appear: the app footer and **Settings › About** (Phase 4.2). Until Phase 4 ships, the Streaming preferences dialog mentions JustWatch, and **the TMDB notice is missing**. Add it in Phase 4.2 at the latest.
+
+| Source | Required wording | Logo | Status |
+|---|---|---|---|
+| TMDB | "This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB." | TMDB logo, as required by the terms; use the official asset from TMDB's logos page | ☐ Not yet shown |
+| JustWatch | "Streaming availability data provided by JustWatch." (confirm the exact wording against TMDB's watch-provider documentation) | Not required as far as is known; confirm | ◐ Partly shown (Streaming preferences dialog) |
+| Wikidata | Optional: "Links to MyDramaList and AsianWiki via Wikidata." | No | ☐ When Phase 4.8 ships |
+| MyDramaList, AsianWiki | None needed for plain links. Don't use their logos without permission; text links are fine. | No | n/a |
+
+---
+
+## 4. What is stored, and how long
+
+### 4.1 TMDB-derived data in the database
+
+| Data | Where | Freshness timestamp | Refreshed by |
+|---|---|---|---|
+| Title, original title, overview, poster, backdrop, year, genres, cast names | `Drama` | `watchProvidersSyncedAt` (refresh updates metadata and providers together) | Manual Refresh. Phase 2.5 adds background refresh. |
+| Streaming availability (JSON, tagged with region) | `Drama.watchProviders` | `watchProvidersSyncedAt` | Same |
+| Airing data (next and last episode, episode count, TMDB status) | `Drama.*Episode*`, `tmdbShowStatus` | `airingSyncedAt` | Refresh (Watching titles only); background every 12 h (Phase 2.5) |
+| Season list | `Drama.tmdbSeasons` (Phase 2.4) | `watchProvidersSyncedAt` | Same as metadata |
+| Alternative titles | `Drama.altTitles` (Phase 2.6) | `watchProvidersSyncedAt` | Same |
+| Cast with person IDs | `Person`, `DramaCredit` (Phase 2.8) | `Person.fetchedAt`; the credits follow the drama's sync | Add, refresh and the background job |
+| Actor filmographies and biographies | `PersonCache` (Phase 4.8) | `fetchedAt` | Fetched when an actor page is opened, cached 7 days |
+| MyDramaList and AsianWiki IDs | `Person` / `Drama` link fields (Phase 4.8) | `linksFetchedAt` | Wikidata (CC0, so not subject to the TMDB limit), re-checked every 6 months |
+
+**Rule:** no TMDB-derived row may be older than 6 months. Phase 6.8 adds a background job that refreshes the oldest titles continuously, plus `npm run data:review`, which reports data age. Until then, run a manual "Refresh all" at least every 5 months.
+
+### 4.2 Other copies of TMDB data
+
+| Copy | Retention | Note |
+|---|---|---|
+| In-memory provider cache (`catalog.ts`) | 6 hours | Fine |
+| In-memory genre cache (`recommender.ts`) | **Lifetime of the server process** | The launchd service can run for months, so give it a TTL of 1 week or less (Phase 2.1 / 6.4). |
+| Nightly SQLite backups (`~/DramaBackups`) | 30 days (Phase 0.3) | Fine |
+| Manual JSON exports (Backup & recovery) | Kept for as long as you keep the files | Delete or replace exports more than 6 months old, or re-export after a refresh. |
+| `.run/drama-before-recovery-2026-10-05.db` | Indefinite | Delete once Phase 0 backups exist, and **by 25 Feb 2027 at the latest**. |
+
+### 4.3 Freshness queries
+
+Timestamps are stored as ISO text (e.g. `2026-08-25T01:45:36.008+00:00`), so compare against `strftime('%Y-%m-%dT%H:%M:%S', …)`. Run against the live database (read-only):
+
+```sh
+DB=/absolute/path/to/dev.db
+
+# Oldest and newest metadata/provider sync among active titles
+sqlite3 "$DB" "select min(watchProvidersSyncedAt), max(watchProvidersSyncedAt) from Drama where removedAt is null and tmdbId is not null;"
+
+# Titles over 5 months old (refresh these now)
+sqlite3 "$DB" "select count(*) from Drama where tmdbId is not null and (watchProvidersSyncedAt is null or watchProvidersSyncedAt < strftime('%Y-%m-%dT%H:%M:%S','now','-5 months'));"
+
+# Removed titles keep TMDB data too: refresh them, or clear their TMDB fields, if over 5 months old
+sqlite3 "$DB" "select count(*) from Drama where removedAt is not null and watchProvidersSyncedAt < strftime('%Y-%m-%dT%H:%M:%S','now','-5 months');"
+```
+
+Baseline on 2 Dec 2026: 328 rows, oldest sync `2026-08-25`, newest `2026-10-06`.
+
+### 4.4 Purge procedure if TMDB access ends
+
+1. Back up the database.
+2. Clear TMDB-derived fields: overview, artwork paths, genres, cast, providers, airing data, seasons and alternative titles on `Drama`; the `Person`, `DramaCredit` and `PersonCache` tables.
+3. **Keep your own data:** status, ratings, likes, dates, viewings and episodes. Titles and TMDB IDs are needed to identify shows; if the termination notice requires removing them too, keep your own titles instead.
+4. Delete exports and backups that contain TMDB content, or keep only a version with that content removed.
+5. Record what was done in the review log.
+
+---
+
+## 5. Operational health checks
+
+| Check | How | Healthy |
+|---|---|---|
+| API key valid | Load Browse | Results appear. (A 401 means the key was revoked or changed; rotate it in TMDB account settings and `.env`.) |
+| TMDB errors | `grep -c "TMDB" .run/server.log` and look at recent lines | No sustained 429s or timeouts |
+| Background refresh running (Phase 2.5) | Watching titles' `airingSyncedAt` | Within 24 h |
+| Backups | `ls -lt ~/DramaBackups \| head` | Last night's backup exists and is not empty |
+| Availability region | Settings shows **AU**; cards show AU availability | No titles stuck with "availability hidden" from another region |
+| Link-outs (Phase 4.8) | Open 3 actor pages | MyDramaList and AsianWiki buttons, where present, open the right page |
+
+---
+
+## 6. Known data limitations (accepted)
+
+These are known and accepted. Recheck at review whether any have become worse or have been fixed.
+
+| Area | Limitation | Handling |
+|---|---|---|
+| Cast | Partial casts, especially for older or smaller C-dramas. Missing photos. Empty or English-only biographies. Occasional duplicate person records. Inconsistent romanization. | Accepted. Placeholders for missing photos. **No main/supporting distinction** (owner's decision); cast is shown in TMDB's billing order. |
+| Filmographies | Include variety shows, talk shows and cameo appearances | Hidden by genre by default, with "Show all" |
+| Availability | Can be incomplete or out of date. No prices. No links into streaming apps. No date added to a service. | Each card shows when its data was last synced. "Recent on your services" is labelled as approximate. |
+| Origin | Country comes from the first `origin_country` value (or language). Taiwan and Hong Kong are grouped under "Chinese". Co-productions may show as "Other". | Accepted; optional `originCountry` column (Phase 2.6) |
+| Titles | C-drama titles may be in Chinese script when TMDB has no English translation | Alternative-titles search; refresh updates titles with no Latin letters (Phase 2.6) |
+| Seasons | Announced seasons often report 0 episodes | Treated as "unknown"; never completes a viewing automatically (Phase 3) |
+| Airing estimate | TMDB episode counts can reflect episodes aired so far rather than the final total | The finish date is labelled as an estimate (`~`) |
+| Link-outs | Many people and titles have no MyDramaList or AsianWiki IDs on Wikidata | Buttons are hidden when missing |
+
+---
+
+## 7. Review log
+
+| Date | Reviewer | Summary | Follow-ups |
+|---|---|---|---|
+| 2 Dec 2026 | Owner (prepared with Claude Code) | First version. TMDB terms verified. MyDramaList and AsianWiki terms unreadable (HTTP 403); both set to link-out only. Wikidata properties confirmed except P4983. Oldest TMDB sync 25 Aug 2026. TMDB credit not yet shown. | Refresh all titles by 25 Feb 2027. Add the TMDB credit (Phase 4.2). Verify the JustWatch wording, P4983, Wikimedia policy, and the MyDramaList and AsianWiki terms in a browser. Give the genre cache a TTL. Delete `.run/drama-before-recovery-2026-10-05.db` by 25 Feb 2027. |
