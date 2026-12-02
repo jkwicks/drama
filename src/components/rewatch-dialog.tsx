@@ -7,7 +7,7 @@ import { ClapperboardIcon, HeartIcon, ShuffleIcon } from "lucide-react"
 
 import type { Drama } from "@/generated/prisma/client"
 import { WatchStatus } from "@/generated/prisma/enums"
-import { setDramaStatus } from "@/app/actions"
+import { startViewing } from "@/app/actions/progress"
 import { unwrap } from "@/lib/action-result"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 import { formatDateOnly } from "@/lib/date"
@@ -68,7 +68,8 @@ export function RewatchDialog({ dramas }: { dramas: Drama[] }) {
     setStarting(true)
     feedback.clear()
     try {
-      unwrap(await setDramaStatus(pick.id, WatchStatus.WATCHING))
+      // A new viewing of season 1, kept alongside the first (Phase 3).
+      unwrap(await startViewing(pick.id, 1))
       setOpen(false)
     } catch (error) {
       feedback.fail(() => handleWatchAgain(), error)

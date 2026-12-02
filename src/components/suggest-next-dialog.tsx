@@ -7,7 +7,7 @@ import { ClapperboardIcon, ShuffleIcon, SparklesIcon } from "lucide-react"
 
 import type { Drama } from "@/generated/prisma/client"
 import { WatchStatus } from "@/generated/prisma/enums"
-import { setDramaStatus } from "@/app/actions"
+import { setShowStatus } from "@/app/actions/progress"
 import { unwrap } from "@/lib/action-result"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 
@@ -52,7 +52,7 @@ export function SuggestNextDialog({ dramas }: { dramas: Drama[] }) {
     setStarting(true)
     feedback.clear()
     try {
-      unwrap(await setDramaStatus(pick.id, WatchStatus.WATCHING))
+      unwrap(await setShowStatus(pick.id, WatchStatus.WATCHING))
       setOpen(false)
     } catch (error) {
       feedback.fail(() => handleStartWatching(), error)

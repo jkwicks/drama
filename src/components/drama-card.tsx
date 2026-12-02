@@ -8,11 +8,12 @@ import Image from "next/image"
 import { ArrowUpToLineIcon, ClapperboardIcon, GripVerticalIcon, StarIcon } from "lucide-react"
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core"
 
-import type { Drama } from "@/generated/prisma/client"
+import type { LibraryDrama } from "@/lib/library-drama"
 import { WatchStatus } from "@/generated/prisma/enums"
-import { moveDramaToTopOfQueue, setDramaLiked, setDramaRating, setDramaStatus } from "@/app/actions"
+import { moveDramaToTopOfQueue, setDramaLiked, setDramaRating } from "@/app/actions"
+import { setShowStatus } from "@/app/actions/progress"
 import { unwrap, type ActionResult } from "@/lib/action-result"
-import { parseSeasonStatuses } from "@/lib/watched-seasons"
+import { seasonStatusesFromViewings } from "@/lib/progress-rules"
 import { STATUS_LABELS } from "@/lib/labels"
 import { estimateCompletion } from "@/lib/airing-estimate"
 import { formatDateOnly } from "@/lib/date"
@@ -60,18 +61,18 @@ export function DramaCard({
   drama,
   dragHandle,
 }: {
-  drama: Drama
+  drama: LibraryDrama
   dragHandle?: DragHandle
 }) {
   const [optimistic, applyOptimistic] = useOptimistic(
     drama,
-    (state, patch: Partial<Drama>) => ({ ...state, ...patch })
+    (state, patch: Partial<LibraryDrama>) => ({ ...state, ...patch })
   )
   const feedback = useMutationFeedback()
   const [pending, startTransition] = useTransition()
   const [imageFailed, setImageFailed] = React.useState(false)
 
-  function mutate(patch: Partial<Drama>, action: () => Promise<ActionResult<unknown>>) {
+  function mutate(patch: Partial<LibraryDrama>, action: () => Promise<ActionResult<unknown>>) {
     feedback.clear()
     startTransition(async () => {
       applyOptimistic(patch)
@@ -80,7 +81,8 @@ export function DramaCard({
     })
   }
   function handleStatusChange(status: WatchStatus | null) {
-    if (status) mutate({ status }, () => setDramaStatus(drama.id, status))
+    // Recorded as viewings; the server derives the show's status from them (Phase 3).
+    if (status) mutate({ status }, () => setShowStatus(drama.id, status))
   }
   function handleRatingChange(rating: number | null) {
     mutate({ rating }, () => setDramaRating(drama.id, rating))
@@ -222,7 +224,7 @@ export function DramaCard({
         </div>
 
         <div className="flex flex-wrap gap-1">
-          {Object.entries(parseSeasonStatuses(optimistic.seasonStatuses, optimistic.watchedSeasons))
+          {Object.entries(seasonStatusesFromViewings(optimistic.viewings))
             .sort(([a], [b]) => Number(a) - Number(b))
             .map(([number, status]) => <Badge key={number} variant="outline" className="text-xs">S{number} {status === "COMPLETED" ? "watched" : status === "PLAN_TO_WATCH" ? "planned" : status === "WATCHING" ? "watching" : "dropped"}</Badge>)}
         </div>

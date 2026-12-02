@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getShowDetails } from "@/lib/tmdb";
-import { parseWatchedSeasons, parseSeasonStatuses, type SeasonStatuses } from "@/lib/watched-seasons";
+import { seasonStatesFromViewings, type SeasonState } from "@/lib/progress-rules";
 
 export interface ShowDetailsResponse {
   details: NonNullable<Awaited<ReturnType<typeof getShowDetails>>>;
   library: {
     id: string;
-    watchedSeasons: number[];
-    seasonStatuses: SeasonStatuses;
+    /** Each season's status and most recent viewing, from the watch history (Phase 3). */
+    seasons: Record<number, SeasonState>;
   } | null;
 }
 
@@ -25,7 +25,7 @@ export async function GET(
 
     const [details, drama] = await Promise.all([
       getShowDetails(tmdbId),
-      prisma.drama.findUnique({ where: { tmdbId } }),
+      prisma.drama.findUnique({ where: { tmdbId }, include: { viewings: { select: { id: true, seasonNumber: true, status: true, createdAt: true } } } }),
     ]);
 
     if (!details) {
@@ -35,7 +35,7 @@ export async function GET(
     const response: ShowDetailsResponse = {
       details,
       library: drama && !drama.removedAt
-        ? { id: drama.id, watchedSeasons: parseWatchedSeasons(drama.watchedSeasons), seasonStatuses: parseSeasonStatuses(drama.seasonStatuses, drama.watchedSeasons) }
+        ? { id: drama.id, seasons: seasonStatesFromViewings(drama.viewings) }
         : null,
     };
 

@@ -10,10 +10,10 @@ import {
   type DramaSuggestion,
 } from "@/lib/tmdb";
 import { replaceDramaCredits, syncDramaFromTmdb } from "@/lib/library-sync";
-import { monthYearToDate, todayDateOnly } from "@/lib/date";
+import { monthYearToDate } from "@/lib/date";
 import { serializeWatchProviders } from "@/lib/watch-providers";
 import { serializeTmdbSeasons, validateTmdbSeasons } from "@/lib/tmdb-seasons";
-import { serializeWatchedSeasons, parseSeasonStatuses, validateSeasonStatuses, seasonSummaryStatus, type SeasonStatus, type SeasonStatuses } from "@/lib/watched-seasons";
+import { validateSeasonStatuses } from "@/lib/watched-seasons";
 import { WatchStatus } from "@/generated/prisma/enums";
 import * as progress from "@/lib/progress";
 import { parseBackupViewings, viewingsForBackup, type BackupViewing } from "@/lib/backup-viewings";
@@ -111,25 +111,6 @@ export async function moveDramaToTopOfQueue(id: string) {
   });
 }
 
-/**
- * Records today as the completion date only if the title has none, so
- * finishing a rewatch keeps the first completion date. Edit can still change it.
- */
-async function stampFirstCompletion(tx: Prisma.TransactionClient, id: string) {
-  await tx.drama.updateMany({ where: { id, lastWatched: null }, data: { lastWatched: todayDateOnly() } });
-}
-
-export async function setDramaStatus(id: string, status: WatchStatus) {
-  return runAction("setDramaStatus", async () => {
-    validId(id); validStatus(status);
-    await prisma.$transaction(async (tx) => {
-      await tx.drama.update({ where: { id }, data: { status } });
-      if (status === WatchStatus.COMPLETED) await stampFirstCompletion(tx, id);
-    });
-    revalidatePath("/");
-  });
-}
-
 export async function setDramaRating(id: string, rating: number | null) {
   return runAction("setDramaRating", async () => {
     validId(id);
@@ -153,58 +134,8 @@ export async function setDramaLiked(id: string, liked: boolean) {
   });
 }
 
-/** Sets the status, and `liked` only when given: omitting it leaves your like unchanged. */
-export async function setDramaStatusAndLiked(id: string, status: WatchStatus, liked?: boolean) {
-  return runAction("setDramaStatusAndLiked", async () => {
-    validId(id); validStatus(status);
-    if (liked !== undefined) validBoolean(liked);
-    await prisma.$transaction(async (tx) => {
-      await tx.drama.update({ where: { id }, data: { status, ...(liked !== undefined && { liked }) } });
-      if (status === WatchStatus.COMPLETED) await stampFirstCompletion(tx, id);
-    });
-    revalidatePath("/");
-  });
-}
-
-export async function setSeasonWatched(dramaId: string, seasonNumber: number, watched: boolean): Promise<ActionResult<SeasonStatuses>> {
-  if (typeof watched !== "boolean") return { ok: false, error: "Invalid boolean" };
-  return setSeasonStatus(dramaId, seasonNumber, watched ? "COMPLETED" : null);
-}
-
-export async function setSeasonStatus(dramaId: string, seasonNumber: number, status: SeasonStatus | null) {
-  return runAction("setSeasonStatus", async () => {
-    validId(dramaId);
-    if (status !== null) validStatus(status);
-    if (!Number.isSafeInteger(seasonNumber) || seasonNumber <= 0) throw new ActionError("Invalid season number");
-    for (let attempt = 0; attempt < 20; attempt++) {
-      const drama = await prisma.drama.findUniqueOrThrow({ where: { id: dramaId } });
-      if (drama.removedAt) throw new ActionError("Show is removed");
-      const statuses = parseSeasonStatuses(drama.seasonStatuses, drama.watchedSeasons);
-      if (status === null) delete statuses[seasonNumber];
-      else statuses[seasonNumber] = status;
-      // Keep the first completion date; only an empty one is filled in.
-      const stampCompletion = status === "COMPLETED" && !drama.lastWatched;
-      const result = await prisma.drama.updateMany({
-        where: {
-          id: dramaId, removedAt: null, watchedSeasons: drama.watchedSeasons, seasonStatuses: drama.seasonStatuses ?? null,
-          ...(stampCompletion && { lastWatched: null }),
-        },
-        data: {
-          seasonStatuses: JSON.stringify(statuses),
-          watchedSeasons: serializeWatchedSeasons(Object.entries(statuses).filter(([, value]) => value === "COMPLETED").map(([number]) => Number(number))),
-          // With no season entries left there is nothing to summarise: keep the show's status.
-          ...(Object.keys(statuses).length > 0 && { status: seasonSummaryStatus(statuses) }),
-          lastWatched: stampCompletion ? todayDateOnly() : undefined,
-        },
-      });
-      if (result.count) {
-        revalidatePath("/", "layout");
-        return statuses;
-      }
-    }
-    throw new ActionError("Season progress changed repeatedly. Please retry.");
-  });
-}
+// Status changes are recorded as viewings: see src/app/actions/progress.ts
+// (setShowStatus and the season actions, Phase 3).
 
 /**
  * Adds a TMDB title. An active title already in the library is never changed:

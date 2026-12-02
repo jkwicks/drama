@@ -25,7 +25,7 @@ import {
 } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 
-import type { Drama } from "@/generated/prisma/client"
+import type { LibraryDrama } from "@/lib/library-drama"
 
 import { reorderPlanToWatch } from "@/app/actions"
 import { COUNTRY_FILTERS, matchesCountryFilter, matchesTitleSearch } from "@/lib/titles"
@@ -42,7 +42,7 @@ import { BackfillDialog } from "@/components/backfill-dialog"
 import { RefreshLibraryDialog } from "@/components/refresh-library-dialog"
 import { DiscoverDialog } from "@/components/discover-dialog"
 
-import { parseSeasonStatuses } from "@/lib/watched-seasons"
+import { seasonStatusesFromViewings } from "@/lib/progress-rules"
 
 type FilterKey = "ALL" | "COMPLETED" | "PLAN_TO_WATCH" | "WATCHING" | "DROPPED" | "LIKED"
 const FILTERS: { key: FilterKey; label: string }[] = [
@@ -50,11 +50,11 @@ const FILTERS: { key: FilterKey; label: string }[] = [
   { key: "PLAN_TO_WATCH", label: "Plan to Watch" }, { key: "COMPLETED", label: "Completed" },
   { key: "DROPPED", label: "Dropped" }, { key: "LIKED", label: "Liked" },
 ]
-function matchesFilter(drama: Drama, filter: FilterKey) {
-  return filter === "ALL" || (filter === "LIKED" ? drama.liked : drama.status === filter || Object.values(parseSeasonStatuses(drama.seasonStatuses, drama.watchedSeasons)).includes(filter))
+function matchesFilter(drama: LibraryDrama, filter: FilterKey) {
+  return filter === "ALL" || (filter === "LIKED" ? drama.liked : drama.status === filter || Object.values(seasonStatusesFromViewings(drama.viewings)).includes(filter))
 }
 
-function SortableDramaCard({ drama }: { drama: Drama }) {
+function SortableDramaCard({ drama }: { drama: LibraryDrama }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: drama.id })
 
@@ -74,7 +74,7 @@ function SortableDramaCard({ drama }: { drama: Drama }) {
   )
 }
 
-function PlanToWatchGrid({ dramas }: { dramas: Drama[] }) {
+function PlanToWatchGrid({ dramas }: { dramas: LibraryDrama[] }) {
   const sorted = React.useMemo(
     () =>
       [...dramas].sort(
@@ -93,7 +93,7 @@ function PlanToWatchGrid({ dramas }: { dramas: Drama[] }) {
   const [pending, startTransition] = useTransition()
 
   const byId = React.useMemo(() => new Map(dramas.map((d) => [d.id, d])), [dramas])
-  const ordered = order.map((id) => byId.get(id)).filter((d): d is Drama => !!d)
+  const ordered = order.map((id) => byId.get(id)).filter((d): d is LibraryDrama => !!d)
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -136,7 +136,7 @@ function PlanToWatchGrid({ dramas }: { dramas: Drama[] }) {
   )
 }
 
-export function DramaBoard({ dramas }: { dramas: Drama[] }) {
+export function DramaBoard({ dramas }: { dramas: LibraryDrama[] }) {
   const [query, setQuery] = useUrlState<string>("q", "")
   const [filter, setFilter] = useUrlState<FilterKey>("status", "ALL", FILTERS.map(f => f.key))
   const [country, setCountry] = useUrlState<string>("country", "ALL", COUNTRY_FILTERS.map(c => c.key))
@@ -149,7 +149,7 @@ export function DramaBoard({ dramas }: { dramas: Drama[] }) {
   }, [dramas, query, filter, country, sort])
 
   const updatedLabel = watchingUpdatedLabel(dramas)
-  const canReorder = !dramas.some(d => d.status !== "PLAN_TO_WATCH" && Object.values(parseSeasonStatuses(d.seasonStatuses, d.watchedSeasons)).includes("PLAN_TO_WATCH")) && filter === "PLAN_TO_WATCH" && country === "ALL" && sort === "queue" && query.trim() === ""
+  const canReorder = !dramas.some(d => d.status !== "PLAN_TO_WATCH" && Object.values(seasonStatusesFromViewings(d.viewings)).includes("PLAN_TO_WATCH")) && filter === "PLAN_TO_WATCH" && country === "ALL" && sort === "queue" && query.trim() === ""
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-3 pb-10 sm:px-6">

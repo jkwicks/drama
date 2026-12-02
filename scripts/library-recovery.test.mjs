@@ -54,6 +54,7 @@ async function setup() {
 const row = (id, tmdbId) => ({ id, tmdbId, title: `Title ${id}`, country: 'KR', status: 'COMPLETED', liked: true, rating: 9, lastWatched: '2026-01-01T00:00:00.000Z', watchedSeasons: '1,2', sortOrder: 0 });
 const backup = dramas => JSON.stringify({ version: 1, dramas });
 const normalize = value => JSON.parse(JSON.stringify(value));
+const omit = (object, ...keys) => Object.fromEntries(Object.entries(object).filter(([key]) => !keys.includes(key)));
 const iso = value => value === null || value === undefined ? null : new Date(value).toISOString();
 const tracking = async (prisma, id) => {
   const d = await prisma.drama.findUniqueOrThrow({ where: { id } });
@@ -112,7 +113,7 @@ test('Export/import roundtrip retains tracking, history and removed records; rem
   await source.actions.removeDrama('a');
   assert.ok(source.db.prepare('SELECT removedAt FROM Drama').get().removedAt);
   await destination.actions.importLibrary(await source.actions.exportLibrary(), 'replace');
-  const { watchedSeasons: _w, seasonStatuses: _s, ...exported } = source.db.prepare('SELECT * FROM Drama').get();
+  const exported = omit(source.db.prepare('SELECT * FROM Drama').get(), 'watchedSeasons', 'seasonStatuses');
   assert.deepEqual(destination.db.prepare('SELECT * FROM Drama').get(), { ...exported, watchedSeasons: null, seasonStatuses: null });
   assert.deepEqual(await history(destination.prisma, 'a'), await history(source.prisma, 'a'));
   await destination.actions.restoreDrama('a');
@@ -169,8 +170,8 @@ test('Version 2 backups: export then import into an empty database gives the sam
   const exported = await source.actions.exportLibrary();
   assert.deepEqual(normalize(await destination.actions.importLibrary(exported, 'skip')), { imported: 2, skipped: 0 });
   const dump = async ({ prisma }) => (await prisma.drama.findMany({ orderBy: { id: 'asc' }, include: { viewings: { orderBy: { createdAt: 'asc' }, include: { episodes: { orderBy: { episodeNumber: 'asc' } } } } } }))
-    .map(({ updatedAt: _u, watchedSeasons: _w, seasonStatuses: _s, viewings, ...drama }) => ({ ...drama, viewings: viewings.map(({ id: _i, dramaId: _d, updatedAt: _vu, episodes, ...v }) => ({
-      ...v, episodes: episodes.map(({ episodeNumber, watchedAt }) => ({ episodeNumber, watchedAt })),
+    .map(({ viewings, ...drama }) => ({ ...omit(drama, 'updatedAt', 'watchedSeasons', 'seasonStatuses'), viewings: viewings.map(({ episodes, ...v }) => ({
+      ...omit(v, 'id', 'dramaId', 'updatedAt'), episodes: episodes.map(({ episodeNumber, watchedAt }) => ({ episodeNumber, watchedAt })),
     })) }));
   assert.deepEqual(await dump(destination), await dump(source));
   assert.equal((await dump(destination))[1].viewings[0].episodes.length, 4);

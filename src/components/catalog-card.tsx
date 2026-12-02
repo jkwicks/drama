@@ -11,7 +11,8 @@ import {
   Loader2Icon,
 } from "lucide-react"
 
-import { addDramaFromTmdb, setDramaStatusAndLiked } from "@/app/actions"
+import { addDramaFromTmdb, setDramaLiked } from "@/app/actions"
+import { setShowStatus } from "@/app/actions/progress"
 import { unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
 import type { CatalogItem } from "@/lib/catalog"
@@ -74,7 +75,8 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
     feedback.clear()
     try {
       if (dramaId) {
-        unwrap(await setDramaStatusAndLiked(dramaId, status, liked))
+        unwrap(await setShowStatus(dramaId, status))
+        if (liked !== undefined) unwrap(await setDramaLiked(dramaId, liked))
       } else {
         const result = unwrap(await addDramaFromTmdb(
           {

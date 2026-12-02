@@ -8,13 +8,15 @@ import { useOptimistic, useTransition } from "react"
 import Image from "next/image"
 import { ClapperboardIcon, Loader2Icon, StarIcon } from "lucide-react"
 
-import { addDramaFromTmdb, setDramaStatus, setSeasonStatus } from "@/app/actions"
+import { addDramaFromTmdb } from "@/app/actions"
+import { completeSeason, deleteViewing, dropSeason, planSeason, setShowStatus, startViewing, unplanSeason } from "@/app/actions/progress"
+import type { ShowState } from "@/lib/progress"
 import { unwrap } from "@/lib/action-result"
 import type { ShowDetailsResponse } from "@/app/api/tmdb/show/[tmdbId]/route"
 import { WatchStatus } from "@/generated/prisma/enums"
+import { VIEWING_STATUSES, isOpenStatus, type ViewingStatus } from "@/lib/progress-rules"
 import { COUNTRY_LABELS, alreadyInLibraryLabel } from "@/lib/labels"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
-import { SEASON_STATUSES, type SeasonStatus } from "@/lib/watched-seasons"
 import { STATUS_LABELS } from "@/lib/labels"
 
 import { Badge } from "@/components/ui/badge"
@@ -48,9 +50,14 @@ export function ShowDetailsDialog({
   const feedback = useMutationFeedback()
   const [notice, setNotice] = React.useState<string | null>(null)
   const [pending, startTransition] = useTransition()
+  const savedSeasons = data?.library?.seasons
+  const savedStatuses = React.useMemo(
+    () => Object.fromEntries(Object.entries(savedSeasons ?? {}).map(([n, season]) => [n, season.status])) as Record<number, ViewingStatus>,
+    [savedSeasons],
+  )
   const [seasonStatuses, applyOptimisticSeason] = useOptimistic(
-    data?.library?.seasonStatuses ?? {},
-    (state, patch: { seasonNumber: number; status: SeasonStatus | null }) => {
+    savedStatuses,
+    (state, patch: { seasonNumber: number; status: ViewingStatus | null }) => {
       const next = { ...state }
       if (patch.status === null) delete next[patch.seasonNumber]
       else next[patch.seasonNumber] = patch.status
@@ -89,15 +96,30 @@ export function ShowDetailsDialog({
       .finally(() => setRetryingProviders(false))
   }
 
-  function handleSeasonStatus(seasonNumber: number, status: SeasonStatus | null) {
+  function saveSeasons(state: ShowState) {
+    setData(prev => prev?.library ? { ...prev, library: { ...prev.library, seasons: state.seasons } } : prev)
+  }
+
+  // Each choice is recorded in the watch history (Phase 3). Clearing a
+  // finished season deletes its latest viewing, so it asks first.
+  function handleSeasonStatus(seasonNumber: number, status: ViewingStatus | null) {
     if (!data?.library) return
-    feedback.clear()
     const dramaId = data.library.id
+    const current = data.library.seasons[seasonNumber]
+    if (status === null && current && !isOpenStatus(current.status) &&
+        !window.confirm(`Remove the “${STATUS_LABELS[current.status]}” record for season ${seasonNumber} from your history?`)) return
+    feedback.clear()
     startTransition(async () => {
       applyOptimisticSeason({ seasonNumber, status })
       try {
-        const saved = unwrap(await setSeasonStatus(dramaId, seasonNumber, status))
-        setData(prev => prev?.library ? { ...prev, library: { ...prev.library, seasonStatuses: saved } } : prev)
+        const action =
+          status === "PLAN_TO_WATCH" ? () => planSeason(dramaId, seasonNumber)
+          : status === "WATCHING" ? () => startViewing(dramaId, seasonNumber)
+          : status === "COMPLETED" ? () => completeSeason(dramaId, seasonNumber)
+          : status === "DROPPED" ? () => dropSeason(dramaId, seasonNumber)
+          : current && !isOpenStatus(current.status) ? () => deleteViewing(current.viewingId)
+          : () => unplanSeason(dramaId, seasonNumber)
+        saveSeasons(unwrap(await action()))
       } catch (error) { feedback.fail(() => handleSeasonStatus(seasonNumber, status), error) }
     })
   }
@@ -111,10 +133,9 @@ export function ShowDetailsDialog({
         if (data?.library) {
           const next = details.seasons.find(season => seasonStatuses[season.seasonNumber] === "PLAN_TO_WATCH")
             ?? details.seasons.find(season => !seasonStatuses[season.seasonNumber])
-          if (next) {
-            const saved = unwrap(await setSeasonStatus(data.library.id, next.seasonNumber, "WATCHING"))
-            setData(prev => prev?.library ? { ...prev, library: { ...prev.library, seasonStatuses: saved } } : prev)
-          } else unwrap(await setDramaStatus(data.library.id, WatchStatus.WATCHING))
+          saveSeasons(unwrap(next
+            ? await startViewing(data.library.id, next.seasonNumber)
+            : await setShowStatus(data.library.id, WatchStatus.WATCHING)))
         }
         else {
           const result = unwrap(await addDramaFromTmdb({ tmdbId, title: details.title, originalTitle: null, posterPath: details.posterPath, releaseYear: details.releaseYear, country: fallback.country }, WatchStatus.PLAN_TO_WATCH))
@@ -124,7 +145,7 @@ export function ShowDetailsDialog({
           if (res.ok) {
             const json: ShowDetailsResponse = await res.json()
             setData(previous => previous ? { ...previous, library: json.library } : previous)
-          } else setData(previous => previous ? { ...previous, library: { id: result.id, watchedSeasons: [], seasonStatuses: {} } } : previous)
+          } else setData(previous => previous ? { ...previous, library: { id: result.id, seasons: {} } } : previous)
         }
       } catch (error) { feedback.fail(handleLibraryAction, error) }
     })
@@ -288,11 +309,11 @@ export function ShowDetailsDialog({
                             aria-label={`Status for ${season.name}`}
                             value={seasonStatuses[season.seasonNumber] ?? "UNPLANNED"}
                             disabled={!data?.library || pending}
-                            onChange={event => handleSeasonStatus(season.seasonNumber, event.target.value === "UNPLANNED" ? null : event.target.value as SeasonStatus)}
+                            onChange={event => handleSeasonStatus(season.seasonNumber, event.target.value === "UNPLANNED" ? null : event.target.value as ViewingStatus)}
                             className="min-h-11 max-w-full rounded-md bg-muted px-2 text-sm"
                           >
                             <option value="UNPLANNED">Unplanned</option>
-                            {SEASON_STATUSES.map(status => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}
+                            {VIEWING_STATUSES.map(status => <option key={status} value={status}>{STATUS_LABELS[status]}</option>)}
                           </select>
                         </div>
                       )

@@ -40,23 +40,8 @@ function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) 
   });
 }
 
-test('Concurrent season additions and removals preserve every successful change', async () => {
-  let watchedSeasons = '1';
-  let seasonStatuses = null;
-  let conflicts = 0;
-  const api = actions({
-    async findUniqueOrThrow() { return { watchedSeasons, seasonStatuses }; },
-    async updateMany({ where, data }) {
-      if (where.watchedSeasons !== watchedSeasons || where.seasonStatuses !== seasonStatuses) { conflicts++; return { count: 0 }; }
-      watchedSeasons = data.watchedSeasons;
-      seasonStatuses = data.seasonStatuses;
-      return { count: 1 };
-    },
-  });
-  await Promise.all([api.setSeasonWatched('show', 2, true), api.setSeasonWatched('show', 3, true), api.setSeasonWatched('show', 1, false)]);
-  assert.deepEqual(Array.from(seasons.parseWatchedSeasons(watchedSeasons)), [2, 3]);
-  assert.ok(conflicts >= 2, 'force stale reads to exercise compare-and-swap retries');
-});
+// Season and status changes (Phase 3) are tested against real databases in
+// progress.test.mjs and progress-actions.test.mjs.
 
 test('Invalid action payloads fail before any write or enrichment', async () => {
   let writes = 0;
@@ -64,8 +49,7 @@ test('Invalid action payloads fail before any write or enrichment', async () => 
   for (const call of [
     () => api.setDramaRating('show', 0), () => api.setDramaRating('show', 11),
     () => api.setDramaRating('show', 1.5), () => api.setDramaRating('show', NaN),
-    () => api.setDramaStatus('show', 'INVALID'), () => api.setDramaLiked('show', 'true'),
-    () => api.setSeasonWatched('show', -1, true), () => api.setSeasonWatched('', 1, true),
+    () => api.setDramaLiked('show', 'true'), () => api.setDramaLiked('', true),
     () => api.reorderPlanToWatch(['show', 'show']), () => api.reorderPlanToWatch(['absent']),
     () => api.addDramaFromTmdb({ ...suggestion, tmdbId: -1 }, status.COMPLETED),
     () => api.addDramaFromTmdb({ ...suggestion, country: 'invalid' }, status.COMPLETED),
@@ -296,31 +280,6 @@ test('Quick Add ignores out-of-order and closed-dialog search responses, includi
   assert.equal(state[3], false);
 });
 
-
-test('Season planning retains watched history and completion date; unplanning and dropping are explicit', async () => {
-  let record = { watchedSeasons: '1', seasonStatuses: null, status: 'COMPLETED', lastWatched: new Date('2025-01-01') };
-  const api = actions({
-    async findUniqueOrThrow() { return { ...record }; },
-    async updateMany({ data }) {
-      for (const [key, value] of Object.entries(data)) if (value !== undefined) record[key] = value;
-      return { count: 1 };
-    },
-  });
-  await api.setSeasonStatus('show', 2, 'PLAN_TO_WATCH');
-  assert.equal(record.status, 'PLAN_TO_WATCH');
-  assert.equal(record.watchedSeasons, '1');
-  assert.equal(record.lastWatched.toISOString(), '2025-01-01T00:00:00.000Z');
-  assert.deepEqual(JSON.parse(record.seasonStatuses), { 1: 'COMPLETED', 2: 'PLAN_TO_WATCH' });
-  await api.setSeasonStatus('show', 2, 'WATCHING');
-  assert.equal(record.status, 'WATCHING');
-  await api.setSeasonStatus('show', 2, null);
-  assert.equal(record.status, 'COMPLETED');
-  assert.deepEqual(JSON.parse(record.seasonStatuses), { 1: 'COMPLETED' });
-  await api.setSeasonStatus('show', 2, 'DROPPED');
-  assert.equal(JSON.parse(record.seasonStatuses)[2], 'DROPPED');
-  await rejected(() => api.setSeasonStatus('show', 0, 'COMPLETED'));
-  await rejected(() => api.setSeasonStatus('show', 2, 'INVALID'));
-});
 
 test('Unexpected action failures are logged and reported generically; known database errors are explained', async () => {
   const logged = [];
