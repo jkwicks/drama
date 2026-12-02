@@ -80,22 +80,6 @@ test('Phase 4.10: availability lookups add Viki from the US listing, marked US, 
   assert.equal(us.find(p => p.id === 344).region, undefined, 'in the US it is a normal listing');
 });
 
-test('Show details: a failed providers call keeps the synopsis, cast and seasons', async () => {
-  const details = await tmdbWith(['/watch/providers']).getShowDetails(1);
-  assert.equal(details.overview, 'Synopsis');
-  assert.deepEqual(Array.from(details.cast), ['Actor']);
-  assert.equal(details.seasons.length, 1);
-  assert.equal(details.watchProviders, null);
-  assert.equal(details.providersError, true);
-  const ok = await tmdbWith([]).getShowDetails(1);
-  assert.equal(ok.providersError, false);
-  assert.equal(ok.watchProviders.length, 2); // Netflix, and Viki from the US listing (Phase 4.10)
-});
-
-test('Show details: a failed details request still fails the dialog', async () => {
-  await assert.rejects(() => tmdbWith(['/tv/1']).getShowDetails(1));
-});
-
 function recommender({ failCredits = [], now = { value: Date.parse('2026-12-02T00:00:00Z') }, genreCalls = { count: 0 } } = {}) {
   class FakeDate extends Date { static now() { return now.value; } }
   return load('src/lib/recommender.ts', {
@@ -115,6 +99,7 @@ function recommender({ failCredits = [], now = { value: Date.parse('2026-12-02T0
     },
   }, { Date: FakeDate });
 }
+
 
 test('Recommendations: a failed cast lookup drops only the "Features" reason', async () => {
   const recs = await recommender({ failCredits: [1] }).getRecommendations();

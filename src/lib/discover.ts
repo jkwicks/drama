@@ -44,7 +44,7 @@ export interface DiscoverItem {
  * The undated view includes null dates upstream and filters each page locally.
  *
  * By default (includeTracked: false) shows already in the DB are excluded
- * entirely — the behavior the "Discover" dialog wants, since its whole point
+ * entirely — for picks of shows you haven't seen, since the whole point
  * is surfacing shows the user hasn't seen yet. Pass includeTracked: true for
  * a general "what's upcoming" view (e.g. a release-date page), where a show
  * the user already added to Plan to Watch is exactly what they want to see —
@@ -101,9 +101,4 @@ export async function getUpcomingPage(
     );
     throw err;
   }
-}
-
-// Lightweight first-page picks for other consumers.
-export async function getUpcomingDiscoveries(opts: { includeTracked?: boolean } = {}): Promise<DiscoverItem[]> {
-  return (await getUpcomingPage(opts)).discoveries;
 }

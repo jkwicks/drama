@@ -3,8 +3,7 @@
 import { useUrlState, useUrlPage } from "@/lib/use-url-state"
 import { LoadingGrid } from "@/components/loading-grid"
 import * as React from "react"
-import Link from "next/link"
-import { ArrowLeftIcon, CalendarClockIcon } from "lucide-react"
+import { CalendarClockIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import type { DiscoverItem } from "@/lib/discover"
@@ -48,19 +47,9 @@ export function UpcomingBoard() {
   }, [dateFilter, page, attempt])
 
   return (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-3 pb-10 sm:px-6">
-      <header className="-mx-3 flex flex-col gap-3 border-b border-white/5 bg-slate-900/90 px-3 pt-4 pb-3 backdrop-blur-sm sm:-mx-6 sm:px-6">
-        <div className="flex items-center gap-2">
-          <Link
-            href="/"
-            className="text-muted-foreground hover:text-foreground"
-            aria-label="Back to my list"
-          >
-            <ArrowLeftIcon className="size-5" />
-          </Link>
-          <CalendarClockIcon className="size-6 shrink-0 text-violet-400" />
-          <h1 className="text-lg font-semibold tracking-tight text-foreground">Upcoming</h1>
-        </div>
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-(--gutter) pt-6 pb-10">
+      <header className="flex flex-col gap-4">
+        <h1 className="font-display text-display-lg font-bold">Upcoming</h1>
 
         <Tabs value={dateFilter} onValueChange={(v) => { setDateFilter(v as DateFilter); setPage(1) }}>
           <TabsList>
