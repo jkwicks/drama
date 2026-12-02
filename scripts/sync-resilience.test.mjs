@@ -196,3 +196,65 @@ test('Cast: the top 20 by billing order, one entry per person, with the main rol
   assert.ok(credits.every((credit, i) => i === 0 || credit.order >= credits[i - 1].order));
   assert.equal(api.creditsFromTmdb(undefined).length, 0);
 });
+
+function preferencesWith({ row = null, cookie, cookieStore = true } = {}) {
+  const store = { row, writes: 0 };
+  const prisma = { setting: {
+    findUnique: async () => store.row,
+    upsert: async ({ create, update }) => {
+      store.writes++;
+      store.row = store.row ? { ...store.row, ...update } : create;
+      return store.row;
+    },
+  } };
+  const api = load('src/lib/streaming-preferences.ts', {
+    '@/lib/prisma': { prisma },
+    'next/headers': { cookies: async () => {
+      if (!cookieStore) throw new Error('No request');
+      return { get: () => (cookie === undefined ? undefined : { value: cookie }) };
+    } },
+  });
+  return { api, store };
+}
+
+test('Preferences: Australia with five services when nothing is saved', async () => {
+  const { api, store } = preferencesWith();
+  assert.deepEqual(JSON.parse(JSON.stringify(await api.getStreamingPreferences())), { region: 'AU', providerIds: [8, 119, 337, 132, 135] });
+  assert.equal(store.writes, 0);
+  const noRequest = preferencesWith({ cookieStore: false });
+  assert.equal((await noRequest.api.getStreamingPreferences()).region, 'AU');
+});
+
+test('Preferences: the saved row is used on every device, and the cookie is ignored once it exists', async () => {
+  const { api, store } = preferencesWith({ row: { value: '{"region":"KR","providerIds":[8]}' }, cookie: '{"region":"GB","providerIds":[9]}' });
+  assert.equal((await api.getStreamingPreferences()).region, 'KR');
+  assert.equal(store.writes, 0);
+});
+
+test('Preferences: an old non-US cookie moves to the database once; a US cookie is ignored', async () => {
+  const moved = preferencesWith({ cookie: '{"region":"GB","providerIds":[8,8,9]}' });
+  assert.deepEqual(JSON.parse(JSON.stringify(await moved.api.getStreamingPreferences())), { region: 'GB', providerIds: [8, 9] });
+  assert.equal(moved.store.writes, 1);
+  assert.equal(JSON.parse(moved.store.row.value).region, 'GB');
+  const us = preferencesWith({ cookie: '{"region":"US","providerIds":[8,9]}' });
+  assert.equal((await us.api.getStreamingPreferences()).region, 'AU');
+  assert.equal(us.store.writes, 0);
+  const junk = preferencesWith({ cookie: 'not json' });
+  assert.equal((await junk.api.getStreamingPreferences()).region, 'AU');
+});
+
+test('Preferences: saving validates and replaces the stored row', async () => {
+  const { api, store } = preferencesWith({ row: { value: '{"region":"KR","providerIds":[8]}' } });
+  await api.saveStreamingPreferencesToDatabase({ region: 'AU', providerIds: [119, 119] });
+  assert.deepEqual(JSON.parse(store.row.value), { region: 'AU', providerIds: [119] });
+  await assert.rejects(async () => api.saveStreamingPreferencesToDatabase({ region: 'Australia', providerIds: [] }));
+});
+
+test('Prime Video: the Australian ID (119) and its ad tier match a Prime subscription in either region', () => {
+  const ids = Array.from(services.subscriptionProviderIds([119]));
+  for (const id of [9, 119, 2100]) assert.ok(ids.includes(id), String(id));
+  assert.equal(services.matchedServices([{ id: 2100, name: 'Amazon Prime Video with Ads' }], [119]).length, 1);
+  const grouped = services.groupStreamingProviders([{ id: 119, name: 'Amazon Prime Video' }, { id: 2100, name: 'Amazon Prime Video with Ads' }]);
+  assert.equal(grouped.length, 1);
+  assert.deepEqual(Array.from(grouped[0].providerIds).sort(), [119, 2100]);
+});

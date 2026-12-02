@@ -2,6 +2,7 @@ import { SiteNavigation } from "@/components/site-navigation";
 import { getStreamingPreferences } from "@/lib/streaming-preferences";
 import { StreamingSettings } from "@/components/streaming-settings";
 import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -27,6 +28,10 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // Every page reads the library at request time. Preferences now come from
+  // the database rather than a cookie, so without this Next.js would
+  // prerender pages at build time (better-sqlite3 queries are synchronous).
+  await connection();
   const preferences = await getStreamingPreferences();
   return (
     <html

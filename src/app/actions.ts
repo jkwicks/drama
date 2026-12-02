@@ -1,7 +1,7 @@
 "use server";
 
 import { cookies } from "next/headers";
-import { getStreamingPreferences, validateStreamingPreferences, STREAMING_COOKIE, type StreamingPreferences } from "@/lib/streaming-preferences";
+import { getStreamingPreferences, saveStreamingPreferencesToDatabase, validateStreamingPreferences, STREAMING_COOKIE, STREAMING_SETTING_KEY, type StreamingPreferences } from "@/lib/streaming-preferences";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { moveToTopOfQueue } from "@/lib/queue";
@@ -414,10 +414,9 @@ export async function saveStreamingPreferences(value: StreamingPreferences) {
   return runAction("saveStreamingPreferences", async () => {
     let preferences: StreamingPreferences;
     try { preferences = validateStreamingPreferences(value); } catch { throw new ActionError("Invalid streaming preferences"); }
-    (await cookies()).set(STREAMING_COOKIE, JSON.stringify(preferences), {
-      httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 365,
-      secure: process.env.NODE_ENV === "production",
-    });
+    // Stored once for every device. The old per-browser cookie is no longer used.
+    await saveStreamingPreferencesToDatabase(preferences);
+    (await cookies()).delete(STREAMING_COOKIE);
     revalidatePath("/", "layout");
   });
 }
@@ -468,7 +467,10 @@ export async function replaceDramaMatch(id: string, suggestion: DramaSuggestion)
 }
 export async function exportLibrary() {
   return runAction("exportLibrary", async () => {
-    return JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), dramas: await prisma.drama.findMany() }, null, 2);
+    // `settings` is optional (Phase 2.7): older backups without it still import.
+    // Cast credits are TMDB data rebuilt by refresh, so they aren't included.
+    const [dramas, settings] = await Promise.all([prisma.drama.findMany(), prisma.setting.findMany()]);
+    return JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), dramas, settings }, null, 2);
   });
 }
 export async function getRemovedDramas() {
@@ -485,6 +487,7 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
     try { backup = JSON.parse(json); } catch { throw new ActionError("The backup file isn’t valid JSON."); }
     if (!backup || backup.version !== 1 || !Array.isArray(backup.dramas)) throw new ActionError("This isn’t a supported My Dramas backup (version 1).");
     if (backup.dramas.length > 10000) throw new ActionError("The backup has more than 10,000 titles.");
+    const settings = parseBackupSettings(backup.settings);
     const strings = ["title", "originalTitle", "overview", "posterPath", "backdropPath", "genres", "cast", "tmdbShowStatus", "watchProviders", "watchedSeasons", "seasonStatuses", "tmdbSeasons", "altTitles", "originCountry"] as const;
     const dates = ["lastWatched", "nextEpisodeAirDate", "lastEpisodeAirDate", "airingSyncedAt", "watchProvidersSyncedAt", "removedAt", "createdAt", "updatedAt"] as const;
     const numbers = ["tmdbId", "releaseYear", "rating", "sortOrder", "nextEpisodeNumber", "seasonEpisodeCount"] as const;
@@ -547,10 +550,32 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
         else await tx.drama.create({ data: row });
         imported++;
       }
+      // Settings follow the same rule: "skip" keeps what is already saved.
+      for (const setting of settings) {
+        const existing = await tx.setting.findUnique({ where: { key: setting.key } });
+        if (existing && mode === "skip") continue;
+        await tx.setting.upsert({ where: { key: setting.key }, create: setting, update: { value: setting.value } });
+      }
       return { imported, skipped };
     }, { timeout: 60000 });
     revalidatePath("/", "layout");
     return result;
+  });
+}
+
+/** Validates a backup's optional `settings` rows. Only known keys are accepted. */
+function parseBackupSettings(raw: unknown): { key: string; value: string }[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 100) throw new ActionError("Backup settings aren’t valid.");
+  const seen = new Set<string>();
+  return raw.map((setting, index) => {
+    const fail = (problem: string): never => { throw new ActionError(`Backup setting ${index + 1}: ${problem}`); };
+    if (!setting || typeof setting !== "object" || typeof setting.key !== "string" || typeof setting.value !== "string") return fail("not a setting record");
+    if (setting.key !== STREAMING_SETTING_KEY) return fail(`unknown setting “${setting.key.slice(0, 40)}”`);
+    if (seen.has(setting.key)) return fail("duplicate setting");
+    seen.add(setting.key);
+    try { validateStreamingPreferences(JSON.parse(setting.value)); } catch { return fail("invalid streaming preferences"); }
+    return { key: setting.key, value: setting.value };
   });
 }
 

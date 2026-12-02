@@ -55,9 +55,20 @@ function setup() {
       db.prepare(`UPDATE Drama SET ${keys.map(key => `"${key}" = ?`)} WHERE id = ?`).run(...Object.values(data).map(encode), where.id);
     },
   };
-  const prisma = { drama, async $transaction(callback) {
+  const setting = {
+    async findMany() { return db.prepare('SELECT * FROM Setting').all(); },
+    async findUnique({ where }) { return db.prepare('SELECT * FROM Setting WHERE key = ?').get(where.key) ?? null; },
+    async upsert({ where, create, update }) {
+      const now = new Date().toISOString();
+      if (db.prepare('SELECT key FROM Setting WHERE key = ?').get(where.key)) {
+        if (update.value !== undefined) db.prepare('UPDATE Setting SET value = ?, updatedAt = ? WHERE key = ?').run(update.value, now, where.key);
+      } else db.prepare('INSERT INTO Setting (key, value, updatedAt) VALUES (?, ?, ?)').run(create.key, create.value, now);
+      return db.prepare('SELECT * FROM Setting WHERE key = ?').get(where.key);
+    },
+  };
+  const prisma = { drama, setting, async $transaction(callback) {
     db.exec('BEGIN');
-    try { const result = await callback({ drama }); db.exec('COMMIT'); return result; }
+    try { const result = await callback({ drama, setting }); db.exec('COMMIT'); return result; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   } };
   const seasonHelpers = {};
@@ -66,11 +77,15 @@ function setup() {
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/date.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: date, Date });
   const actionResult = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/action-result.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: actionResult, console: { error() {} } });
+  const streamingPreferences = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/streaming-preferences.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+    exports: streamingPreferences, require: name => ({ 'next/headers': {}, '@/lib/prisma': { prisma } })[name],
+  });
   const tmdbSeasons = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/tmdb-seasons.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: tmdbSeasons });
   const dependencies = {
     'next/headers': {}, 'next/cache': { revalidatePath() {} },
-    '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU' }) },
+    '@/lib/streaming-preferences': { ...streamingPreferences, getStreamingPreferences: async () => ({ region: 'AU' }) },
     '@/lib/queue': {}, '@/lib/prisma': { prisma },
     '@/lib/library-sync': {}, '@/lib/tmdb-seasons': tmdbSeasons, '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => { lookups.count++; return { ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }; } },
     '@/lib/date': date, '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
@@ -344,5 +359,23 @@ test('TMDB seasons, alternative titles and origin survive backup export/import; 
   for (const bad of [{ tmdbSeasons: '[{"n":0,"episodes":1,"airDate":null,"name":"S0"}]' }, { tmdbSeasons: '[{"n":1,"episodes":0,"airDate":null,"name":"S1"}]' }, { tmdbSeasons: '{' }, { originCountry: 'Taiwan' }]) {
     await assert.rejects(actions.importLibrary(backup([{ ...row('bad', 92), ...bad }]), 'skip'), /Backup row 1/);
   }
+  db.close();
+});
+
+test('Streaming settings survive backup export/import; skip keeps the saved value; bad settings fail before writes', async () => {
+  const { actions, db } = setup();
+  const au = JSON.stringify({ region: 'AU', providerIds: [8, 119] });
+  const kr = JSON.stringify({ region: 'KR', providerIds: [8] });
+  await actions.importLibrary(JSON.stringify({ version: 1, dramas: [row('a', 1)], settings: [{ key: 'streaming', value: au }] }), 'skip');
+  const exported = JSON.parse(await actions.exportLibrary());
+  assert.deepEqual(exported.settings.map(({ key, value }) => ({ key, value })), [{ key: 'streaming', value: au }]);
+  await actions.importLibrary(JSON.stringify({ ...exported, settings: [{ key: 'streaming', value: kr }] }), 'skip');
+  assert.equal(db.prepare('SELECT value FROM Setting').get().value, au);
+  await actions.importLibrary(JSON.stringify({ ...exported, settings: [{ key: 'streaming', value: kr }] }), 'replace');
+  assert.equal(db.prepare('SELECT value FROM Setting').get().value, kr);
+  for (const settings of [[{ key: 'theme', value: '"dark"' }], [{ key: 'streaming', value: '{"region":"Australia"}' }], 'x']) {
+    await assert.rejects(actions.importLibrary(JSON.stringify({ version: 1, dramas: [row('b', 2)], settings }), 'replace'), /setting/i);
+  }
+  assert.equal(db.prepare("SELECT count(*) AS n FROM Drama WHERE id = 'b'").get().n, 0);
   db.close();
 });

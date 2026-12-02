@@ -5,7 +5,8 @@ export interface StreamingService {
 }
 
 // Keep TMDB tier IDs for availability queries, but show one subscription per service.
-const PROVIDER_VARIANTS: Record<number, number[]> = { 8: [8, 1796], 9: [9, 2100, 613] };
+// Prime Video's ID depends on the region: 9 in the US, 119 in Australia.
+const PROVIDER_VARIANTS: Record<number, number[]> = { 8: [8, 1796], 9: [9, 119, 2100, 613] };
 const SERVICE_NAMES: Record<number, string> = { 8: "Netflix", 9: "Amazon Prime Video" };
 
 export function mainProviderId(id: number): number {

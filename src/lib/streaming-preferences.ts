@@ -1,11 +1,24 @@
 import { cookies } from "next/headers";
+import { prisma } from "@/lib/prisma";
 
 export interface StreamingPreferences {
   region: string;
   providerIds: number[];
 }
+
+/** The Setting row holding the streaming preferences, shared by every device. */
+export const STREAMING_SETTING_KEY = "streaming";
+/** Pre-Phase 2 per-browser cookie. Read once to move it to the database, then ignored. */
 export const STREAMING_COOKIE = "drama-streaming";
-export const DEFAULT_STREAMING: StreamingPreferences = { region: "US", providerIds: [8, 337, 9, 344, 581] };
+
+/**
+ * Australia, with Netflix, Amazon Prime Video, Disney+, SBS On Demand and
+ * ABC iview: IDs from TMDB's /watch/providers/tv?watch_region=AU list
+ * (checked 2 Dec 2026). Prime Video is 119 in Australia, not the US 9.
+ * Rakuten Viki and iQIYI have no Australian availability data in TMDB, so
+ * they can't be matched and aren't included.
+ */
+export const DEFAULT_STREAMING: StreamingPreferences = { region: "AU", providerIds: [8, 119, 337, 132, 135] };
 
 export function validateStreamingPreferences(value: StreamingPreferences): StreamingPreferences {
   if (!value || typeof value.region !== "string" || !/^[A-Z]{2}$/.test(value.region) ||
@@ -14,13 +27,49 @@ export function validateStreamingPreferences(value: StreamingPreferences): Strea
   return { region: value.region, providerIds: [...new Set(value.providerIds)] };
 }
 
-export async function getStreamingPreferences(): Promise<StreamingPreferences> {
-  // Seed/maintenance scripts run without a request cookie store.
-  let raw: string | undefined;
-  try { raw = (await cookies()).get(STREAMING_COOKIE)?.value; }
-  catch { return DEFAULT_STREAMING; }
-  if (raw) {
-    try { return validateStreamingPreferences(JSON.parse(raw)); } catch { /* Use defaults for an invalid or old cookie. */ }
+function parse(raw: string | null | undefined): StreamingPreferences | null {
+  if (!raw) return null;
+  try { return validateStreamingPreferences(JSON.parse(raw)); } catch { return null; }
+}
+
+/** Reads the old per-browser cookie, if this request has one. */
+async function legacyCookiePreferences(): Promise<StreamingPreferences | null> {
+  try {
+    return parse((await cookies()).get(STREAMING_COOKIE)?.value);
+  } catch {
+    // Scripts and background work run without a request cookie store.
+    return null;
   }
-  return DEFAULT_STREAMING;
+}
+
+/**
+ * The saved streaming preferences, or the Australian defaults.
+ *
+ * Stored once, on the server, so every device sees the same selection. On
+ * the first read with nothing saved, an old per-browser cookie is moved into
+ * the database, unless it is set to the US: the US was the old default and
+ * its service IDs don't apply in Australia, so it is ignored (your choice).
+ */
+export async function getStreamingPreferences(): Promise<StreamingPreferences> {
+  const row = await prisma.setting.findUnique({ where: { key: STREAMING_SETTING_KEY } });
+  if (row) return parse(row.value) ?? DEFAULT_STREAMING;
+
+  const legacy = await legacyCookiePreferences();
+  if (!legacy || legacy.region === "US") return DEFAULT_STREAMING;
+  // `update: {}` keeps whatever another device saved first.
+  const saved = await prisma.setting.upsert({
+    where: { key: STREAMING_SETTING_KEY },
+    create: { key: STREAMING_SETTING_KEY, value: JSON.stringify(legacy) },
+    update: {},
+  });
+  return parse(saved.value) ?? DEFAULT_STREAMING;
+}
+
+export async function saveStreamingPreferencesToDatabase(preferences: StreamingPreferences): Promise<void> {
+  const value = JSON.stringify(validateStreamingPreferences(preferences));
+  await prisma.setting.upsert({
+    where: { key: STREAMING_SETTING_KEY },
+    create: { key: STREAMING_SETTING_KEY, value },
+    update: { value },
+  });
 }

@@ -115,3 +115,11 @@ model DramaCredit {
   @@index([personId])
 }
 
+
+// App-wide preferences, one row per key, shared by every device (Phase 2.7).
+// `value` is JSON text. Keys: "streaming" ({ region, providerIds }).
+model Setting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

@@ -66,7 +66,7 @@ export function StreamingSettings({ preferences }: { preferences: StreamingPrefe
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-md" showCloseButton>
           <DialogHeader>
             <DialogTitle>Streaming preferences</DialogTitle>
-            <DialogDescription>Choose your country and subscriptions. Saved in this browser. Availability is provided by JustWatch via TMDB.</DialogDescription>
+            <DialogDescription>Choose your country and subscriptions. Saved once for all your devices. Availability is provided by JustWatch via TMDB.</DialogDescription>
           </DialogHeader>
           <label className="flex flex-col gap-1 text-sm">
             Country
@@ -86,7 +86,7 @@ export function StreamingSettings({ preferences }: { preferences: StreamingPrefe
               {p.provider_name}
             </label>)}
           </fieldset>
-          <p className="text-xs text-muted-foreground">No subscriptions selected means “Available to Me” is empty. After changing region, refresh your library to update stored availability.</p>
+          <p className="text-xs text-muted-foreground">No subscriptions selected means “Available to Me” is empty. After changing region, your library’s availability updates over the next few visits, or straight away with Library tools → Refresh Library → “Refresh all titles”.</p>
           <Button disabled={saving || loading || providers.length === 0} onClick={save}>{saving ? "Saving…" : "Save"}</Button>
         </DialogContent>
       </Dialog>
