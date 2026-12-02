@@ -75,10 +75,10 @@ export function parseDateOnly(value: unknown, field: string): Date {
 
 // ─── Reading ────────────────────────────────────────────────────────────────
 
-async function activeDrama(tx: Tx, dramaId: string) {
+async function activeDrama(tx: Tx, dramaId: string, allowRemoved = false) {
   const drama = await tx.drama.findUnique({ where: { id: dramaId }, select: { id: true, removedAt: true, tmdbSeasons: true } });
   if (!drama) throw new ActionError("This title is no longer in your library. Refresh the page.");
-  if (drama.removedAt) throw new ActionError("This title has been removed from your library.");
+  if (drama.removedAt && !allowRemoved) throw new ActionError("This title has been removed from your library.");
   return drama;
 }
 
@@ -123,7 +123,11 @@ export async function recomputeDrama(tx: Tx, dramaId: string): Promise<ShowState
   const seasons = seasonStatesFromViewings(viewings);
   const status = deriveShowStatus(seasonStatusesFromViewings(viewings));
   const lastWatched = latestCompletion(viewings);
-  await tx.drama.update({ where: { id: dramaId }, data: { status, lastWatched } });
+  // Only write a change, so `updatedAt` stays meaningful (and a restored backup keeps its own).
+  const stored = await tx.drama.findUniqueOrThrow({ where: { id: dramaId }, select: { status: true, lastWatched: true } });
+  if (stored.status !== status || stored.lastWatched?.getTime() !== lastWatched?.getTime()) {
+    await tx.drama.update({ where: { id: dramaId }, data: { status, lastWatched } });
+  }
   return { dramaId, status, lastWatched, seasons };
 }
 
@@ -286,12 +290,12 @@ export async function deleteViewing(tx: Tx, viewingId: string): Promise<ShowStat
 }
 
 /** The Edit dialog's completion date: the latest Completed viewing's `finishedAt`. */
-export async function setCompletionDate(tx: Tx, dramaId: string, finishedAt: Date | null): Promise<ShowState> {
+export async function setCompletionDate(tx: Tx, dramaId: string, finishedAt: Date | null, approximate = false): Promise<ShowState> {
   await activeDrama(tx, dramaId);
   const completed = (await tx.viewing.findMany({ where: { dramaId, status: "COMPLETED" } })).sort(byNewest)[0];
   if (!completed) throw new ActionError("Only a completed show has a completion date.");
   if (finishedAt && completed.startedAt && finishedAt < completed.startedAt) throw new ActionError("The completion date is before the start date.");
-  await tx.viewing.update({ where: { id: completed.id }, data: { finishedAt, datesApproximate: false } });
+  await tx.viewing.update({ where: { id: completed.id }, data: { finishedAt, datesApproximate: approximate } });
   return recomputeDrama(tx, dramaId);
 }
 
@@ -385,8 +389,8 @@ function airedSeasonNumbers(seasons: TmdbSeasonEntry[], today = localDateString(
  * without recalculating. Nothing happens when the show already has that status.
  * Afterwards the derived status always equals `target`.
  */
-async function applyShowStatusRaw(tx: Tx, dramaId: string, target: ViewingStatus, options: ShowStatusOptions = {}) {
-  const drama = await activeDrama(tx, dramaId);
+async function applyShowStatusRaw(tx: Tx, dramaId: string, target: ViewingStatus, options: ShowStatusOptions = {}, allowRemoved = false) {
+  const drama = await activeDrama(tx, dramaId, allowRemoved);
   const tmdbSeasons = parseTmdbSeasons(drama.tmdbSeasons);
   const viewings = await viewingsOf(tx, dramaId);
   if (deriveShowStatus(seasonStatusesFromViewings(viewings)) === target) return;
@@ -396,6 +400,9 @@ async function applyShowStatusRaw(tx: Tx, dramaId: string, target: ViewingStatus
   const approximate = options.approximate;
   const open = viewings.filter((v) => isOpenStatus(v.status)).sort((a, b) => a.seasonNumber - b.seasonNumber);
   const current = currentSeason(viewings, tmdbSeasons.map((s) => s.n));
+  // For a closed status with nothing open: the current season, or the highest
+  // season with history if that is later (it decides the status, rule 3).
+  const closingSeason = Math.max(current, ...viewings.map((v) => v.seasonNumber));
 
   if (target === "WATCHING") {
     // Nothing is Watching (the status would already match), so resume the first planned season.
@@ -409,7 +416,7 @@ async function applyShowStatusRaw(tx: Tx, dramaId: string, target: ViewingStatus
   } else if (target === "COMPLETED") {
     const completed = new Set(viewings.filter((v) => v.status === "COMPLETED").map((v) => v.seasonNumber));
     const aired = airedSeasonNumbers(tmdbSeasons).filter((n) => !completed.has(n));
-    const seasons = aired.length ? aired : [current];
+    const seasons = aired.length ? aired : [closingSeason];
     const highest = Math.max(...seasons);
     for (const seasonNumber of seasons) {
       await createViewing(tx, {
@@ -418,8 +425,7 @@ async function applyShowStatusRaw(tx: Tx, dramaId: string, target: ViewingStatus
       });
     }
   } else {
-    const highestWithViewings = Math.max(0, ...viewings.map((v) => v.seasonNumber));
-    const seasonNumber = Math.max(current, highestWithViewings);
+    const seasonNumber = closingSeason;
     await createViewing(tx, {
       dramaId, seasonNumber, status: "DROPPED", finishedAt: closeDate, datesApproximate: approximate ?? false,
       isRewatch: await seasonHasCompletion(tx, dramaId, seasonNumber),
@@ -455,8 +461,8 @@ export interface LegacyProgress {
 
 /**
  * Creates viewings for a drama from the pre-Phase 3 columns, then recalculates.
- * The drama must have no viewings yet. Used by scripts/migrate-history.ts and
- * by v1 backup import, so both give the same result.
+ * The drama must have no viewings yet; removed titles are converted too. Used
+ * by scripts/migrate-history.ts and by v1 backup import, so both give the same result.
  *
  * - Each season entry becomes one viewing with that status (dates approximate).
  * - No entries: one season-1 viewing with the show's status, or none for Plan to Watch.
@@ -487,7 +493,7 @@ export async function convertLegacyProgress(tx: Tx, legacy: LegacyProgress): Pro
     });
   }
   if (deriveShowStatus(seasonStatusesFromViewings(await viewingsOf(tx, dramaId))) !== status) {
-    await applyShowStatusRaw(tx, dramaId, status, { finishedAt: null, approximate: true });
+    await applyShowStatusRaw(tx, dramaId, status, { finishedAt: null, approximate: true }, true);
   }
 
   if (lastWatched && rewatchSeason === null) {

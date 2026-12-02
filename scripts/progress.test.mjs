@@ -227,6 +227,12 @@ test('setShowStatus Completed: completes the open viewing, or every aired season
   s = await setup();
   await s.run(progress.setShowStatus, s.id, 'COMPLETED');
   assert.deepEqual(brief(await s.viewings()), ['S1 COMPLETED'], 'no TMDB seasons: season 1');
+
+  s = await setup();
+  await s.run(progress.completeSeason, s.id, 1);
+  await s.run(progress.dropSeason, s.id, 2);
+  await s.run(progress.setShowStatus, s.id, 'COMPLETED');
+  assert.deepEqual(brief(await s.viewings()), ['S1 COMPLETED', 'S2 DROPPED', 'S2 COMPLETED'], 'the dropped season on top is the one completed');
 });
 
 test('setShowStatus Dropped: drops the open viewing, or records the current season', async () => {

@@ -98,6 +98,8 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false,
     '@/lib/watched-seasons': {},
     '@/generated/prisma/enums': enums,
     '@/lib/action-result': load('src/lib/action-result.ts', {}),
+    // Watch history runs against real databases in progress*.test.mjs and library-recovery.test.mjs.
+    '@/lib/progress': { setShowStatus: async () => ({ lastWatched: null }), setCompletionDate: async () => ({}) }, '@/lib/backup-viewings': {},
   });
   const { data: result } = await actions.refreshLibrary();
   assert.equal(revalidated, true);

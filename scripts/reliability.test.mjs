@@ -35,6 +35,8 @@ function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) 
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasons, '@/generated/prisma/enums': { WatchStatus: status },
     '@/lib/action-result': actionResult,
+    // Watch history runs against real databases in progress*.test.mjs and library-recovery.test.mjs.
+    '@/lib/progress': { setShowStatus: async () => ({ lastWatched: null }), setCompletionDate: async () => ({}) }, '@/lib/backup-viewings': {},
   });
 }
 

@@ -50,6 +50,8 @@ test('Backfill reports entry IDs independently, continues after failure, and ret
     '@/lib/watched-seasons': {},
     '@/generated/prisma/enums': { WatchStatus: { COMPLETED: 'COMPLETED' } },
     '@/lib/action-result': load('src/lib/action-result.ts', {}),
+    // Watch history runs against real databases in progress*.test.mjs and library-recovery.test.mjs.
+    '@/lib/progress': { setShowStatus: async () => ({ lastWatched: null }), setCompletionDate: async () => ({}) }, '@/lib/backup-viewings': {},
   });
   const entries = [1, 2, 3].map(tmdbId => ({ id: `row-${tmdbId}`, suggestion: { tmdbId, title: `Show ${tmdbId}`, originalTitle: null, posterPath: null, releaseYear: null, country: 'KR' }, month: 1, year: 2020 }));
   const { data: result } = await actions.bulkCommitBackfill(entries);
