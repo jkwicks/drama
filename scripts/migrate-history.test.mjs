@@ -11,6 +11,7 @@ import { addDrama, clientFor, createTestDatabase, importSource, loadWithDependen
 const root = path.resolve(import.meta.dirname, '..');
 const { migrateHistory, hasBackupFromToday } = await importSource('scripts/migrate-history.ts');
 const { localDateString } = await importSource('src/lib/date.ts');
+const rules = await importSource('src/lib/progress-rules.ts');
 
 const legacyRows = [
   // [title, status, lastWatched, watchedSeasons, seasonStatuses, tmdbSeasons]
@@ -137,6 +138,22 @@ test('the migration on a copy of the real library', { skip: !liveFile && 'no lib
   const env = { ...process.env, DATABASE_URL: `file:${copy}`, DRAMA_BACKUP_DIR: path.join(dir, 'backups') };
   execFileSync('npx', ['prisma', 'migrate', 'deploy'], { cwd: root, env, stdio: 'pipe' });
   const run = (...args) => spawnSync(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', 'scripts/migrate-history.ts', ...args], { cwd: root, env, encoding: 'utf8' });
+
+  // Once the live library has been converted (deployed 3 Dec 2026), check the
+  // live result, then remove the history from the copy and rehearse the
+  // conversion again from the legacy season columns, which are still there.
+  const before = await clientFor(copy);
+  if (await before.setting.findUnique({ where: { key: 'migration.history' } })) {
+    assert.match(run('--dry-run').stdout, /already converted .* Nothing to do/);
+    const dramas = await before.drama.findMany({ include: { viewings: true } });
+    for (const drama of dramas) {
+      if (drama.viewings.length) assert.equal(rules.deriveShowStatus(rules.seasonStatusesFromViewings(drama.viewings)), drama.status, drama.title);
+      if (drama.lastWatched) assert.equal(rules.latestCompletion(drama.viewings)?.getTime(), drama.lastWatched.getTime(), drama.title);
+    }
+    await before.viewing.deleteMany();
+    await before.setting.delete({ where: { key: 'migration.history' } });
+  }
+  await before.$disconnect();
 
   const dry = run('--dry-run');
   assert.equal(dry.status, 0, dry.stderr);
