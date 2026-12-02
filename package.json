@@ -13,7 +13,8 @@
     "server:status": "scripts/server.sh status",
     "db:backup": "scripts/backup-db.sh",
     "postinstall": "prisma generate",
-    "verify": "node --test scripts/*.test.mjs && npm run lint && tsc --noEmit && prisma validate && NEXT_DIST_DIR=.next-verify next build"
+    "verify": "node --test scripts/*.test.mjs && npm run lint && tsc --noEmit && prisma validate && NEXT_DIST_DIR=.next-verify next build",
+    "deploy": "scripts/deploy-local.sh"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",

@@ -29,6 +29,19 @@ node_bin() {
   echo "$node"
 }
 
+# bootout is asynchronous; bootstrapping before the old job is gone fails
+# with "Bootstrap failed: 5: Input/output error". Wait up to 10 s.
+unload() {
+  local label="$1"
+  launchctl bootout "$DOMAIN/$label" 2>/dev/null || return 0
+  for _ in $(seq 1 20); do
+    launchctl print "$DOMAIN/$label" >/dev/null 2>&1 || return 0
+    sleep 0.5
+  done
+  echo "Timed out waiting for $label to unload" >&2
+  return 1
+}
+
 install_one() {
   local name="$1" label="com.drama.$1"
   local src="$REPO_DIR/scripts/launchd/$label.plist" dest="$AGENTS_DIR/$label.plist"
@@ -36,14 +49,14 @@ install_one() {
   mkdir -p "$AGENTS_DIR" "$REPO_DIR/.run"
   sed -e "s|__REPO_DIR__|$REPO_DIR|g" -e "s|__NODE__|$node|g" -e "s|__NODE_DIR__|$(dirname "$node")|g" "$src" > "$dest"
   plutil -lint "$dest" >/dev/null
-  launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
+  unload "$label"
   launchctl bootstrap "$DOMAIN" "$dest"
   echo "Installed $label -> $dest"
 }
 
 uninstall_one() {
   local label="com.drama.$1"
-  launchctl bootout "$DOMAIN/$label" 2>/dev/null || true
+  unload "$label"
   rm -f "$AGENTS_DIR/$label.plist"
   echo "Removed $label"
 }

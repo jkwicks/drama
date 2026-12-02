@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Production server (next start) on port 3000, all interfaces, restarted
+  automatically. Template: install with scripts/launchd/install.sh, which
+  fills in __REPO_DIR__, __NODE__ and __NODE_DIR__. Deploy with
+  scripts/deploy-local.sh. Configuration comes from the repo's .env.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.drama.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__NODE__</string>
+    <string>__REPO_DIR__/node_modules/next/dist/bin/next</string>
+    <string>start</string>
+    <string>-H</string>
+    <string>0.0.0.0</string>
+    <string>-p</string>
+    <string>3000</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__REPO_DIR__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>NODE_ENV</key>
+    <string>production</string>
+    <key>PATH</key>
+    <string>__NODE_DIR__:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <!-- If startup fails (e.g. bad .env), retry every 10 s rather than spinning. -->
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>__REPO_DIR__/.run/server.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO_DIR__/.run/server.log</string>
+</dict>
+</plist>

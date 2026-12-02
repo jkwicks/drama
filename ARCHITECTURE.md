@@ -17,9 +17,31 @@ flowchart TD
   TMDB --> External[api.themoviedb.org/3]
 ```
 
+## Hosting and configuration
+
+The Mac laptop is the host. A launchd agent (`com.drama.server`, template in `scripts/launchd/`) runs `next start -H 0.0.0.0 -p 3000` from the repo, restarts it if it exits, and logs to `.run/server.log`. `scripts/deploy-local.sh` runs these steps, stopping at the first failure:
+
+1. back up the library;
+2. `npm ci`;
+3. `prisma migrate deploy`;
+4. build;
+5. restart the service.
+
+Access is limited to the home network; there is no authentication.
+
+`src/lib/env.ts` validates configuration. `src/instrumentation.ts` calls it once at server start through `instrumentation-node.ts`, which exits the process on failure. Next.js would otherwise log a failing `register()` and keep serving 500s. The checks are:
+
+- `DATABASE_URL` is required and must be an absolute `file:/` path in production;
+- the database file must exist;
+- `TMDB_API_KEY` is required outside tests.
+
+`src/lib/prisma.ts` and `src/lib/tmdb.ts` read their settings through the same module.
+
+Backups: `scripts/backup-db.sh` (`npm run db:backup`) uses SQLite's online backup, verifies the copy and keeps 30. The `com.drama.backup` agent runs it daily into iCloud Drive. That agent can't prune there, because of macOS privacy controls; runs from Terminal can.
+
 ## Data and mutations
 
-`src/lib/prisma.ts` constructs Prisma Client using `@prisma/adapter-better-sqlite3`. Generated code lives in `src/generated/prisma`; migrations live in `prisma/migrations`. The CLI loads `.env` through `prisma.config.ts`. Runtime defaults to `file:./dev.db`; configure `DATABASE_URL` explicitly for CLI/runtime consistency.
+`src/lib/prisma.ts` constructs Prisma Client using `@prisma/adapter-better-sqlite3` with `fileMustExist: true`, so a wrong path fails instead of creating an empty library. Generated code lives in `src/generated/prisma` (gitignored; `postinstall` runs `prisma generate`); migrations live in `prisma/migrations`. The CLI loads `.env` through `prisma.config.ts`.
 
 The `Drama` model contains a unique optional TMDB ID; titles/country/overview/artwork; genres and cast; watch status, rating, liked and completion date; ordering; airing signals; region-tagged streaming JSON and sync timestamps; watched-season numbers; creation/update timestamps; and a nullable `removedAt`. Active queries exclude removed records. Removal is reversible; re-adding a removed TMDB title restores it. There is no permanent removal flow.
 
@@ -54,7 +76,7 @@ UI primitives use **Base UI (`@base-ui/react`)**, with shadcn-style components, 
 
 ## Verification
 
-Regression checks execute actual modules with isolated TMDB/database dependencies and cover failure preservation, backfill retries, paging, stale requests, validation and concurrent season changes. Recovery tests exercise imports, duplicate policies, rollback, removal and metadata correction. ESLint, TypeScript, Prisma validation, migration checks on temporary SQLite files and a production Webpack build provide additional validation. Physical mobile touch verification remains manual.
+Regression checks execute actual modules with isolated TMDB/database dependencies and cover failure preservation, backfill retries, paging, stale requests, validation and concurrent season changes. Recovery tests exercise imports, duplicate policies, rollback, removal and metadata correction. `npm run verify` runs the tests, ESLint, TypeScript, Prisma validation and a production build into `.next-verify`. Using a separate folder means it can't disturb the running service. `scripts/env.test.mjs` covers configuration checks, and `scripts/backup-db.test.mjs` runs the backup script against throwaway databases. Physical mobile touch verification remains manual.
 
 Individual watch sessions and episode progress are not currently modeled: season completion and one `lastWatched` date are the implemented tracking features. Queue item 22 was previously marked complete, but that does not describe the current schema.
 

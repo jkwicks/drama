@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Start/stop/restart the Next.js server as a background process.
+# Development only: start/stop the Next.js dev server in the background.
+# The production app is the launchd service (scripts/launchd/, deployed with
+# scripts/deploy-local.sh) on port 3000; the dev server uses port 3001 and
+# its own log so the two can run side by side.
 #
 # Usage:
-#   scripts/server.sh start [dev|prod]   # default: dev
+#   scripts/server.sh start      # DEV_PORT overrides the port (default 3001)
 #   scripts/server.sh stop
-#   scripts/server.sh restart [dev|prod]
+#   scripts/server.sh restart
 #   scripts/server.sh status
 
 set -euo pipefail
@@ -12,37 +15,29 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 RUN_DIR=".run"
-PID_FILE="$RUN_DIR/server.pid"
-LOG_FILE="$RUN_DIR/server.log"
+PID_FILE="$RUN_DIR/dev.pid"
+LOG_FILE="$RUN_DIR/dev.log"
+DEV_PORT="${DEV_PORT:-3001}"
 
 is_running() {
   [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
 }
 
 start() {
-  local mode="${1:-dev}"
-
   if is_running; then
-    echo "Server already running (PID $(cat "$PID_FILE"))."
+    echo "Dev server already running (PID $(cat "$PID_FILE"))."
     exit 0
   fi
 
-  local bin=""
-  case "$mode" in
-    dev)  bin="./node_modules/.bin/next dev" ;;
-    prod) bin="./node_modules/.bin/next start" ;;
-    *) echo "Unknown mode '$mode' (use dev|prod)" >&2; exit 1 ;;
-  esac
-
   mkdir -p "$RUN_DIR"
-  echo "Starting server ($mode)..."
-  nohup $bin > "$LOG_FILE" 2>&1 &
+  echo "Starting dev server on port $DEV_PORT..."
+  nohup ./node_modules/.bin/next dev -p "$DEV_PORT" > "$LOG_FILE" 2>&1 &
   echo $! > "$PID_FILE"
   disown
 
   sleep 1
   if is_running; then
-    echo "Server started (PID $(cat "$PID_FILE")). Logs: $LOG_FILE"
+    echo "Dev server started (PID $(cat "$PID_FILE")) on http://localhost:$DEV_PORT. Logs: $LOG_FILE"
   else
     echo "Server failed to start. Check $LOG_FILE" >&2
     rm -f "$PID_FILE"
@@ -94,20 +89,20 @@ status() {
 cmd="${1:-}"
 case "$cmd" in
   start)
-    start "${2:-dev}"
+    start
     ;;
   stop)
     stop
     ;;
   restart)
     stop
-    start "${2:-dev}"
+    start
     ;;
   status)
     status
     ;;
   *)
-    echo "Usage: $0 {start|stop|restart|status} [dev|prod]" >&2
+    echo "Usage: $0 {start|stop|restart|status}" >&2
     exit 1
     ;;
 esac
