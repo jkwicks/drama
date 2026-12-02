@@ -44,7 +44,7 @@ test('Backfill reports entry IDs independently, continues after failure, and ret
       };
       return { drama, $transaction: callback => callback({ drama }) };
     })() },
-    '@/lib/library-sync': {}, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}), '@/lib/tmdb': { getDramaDetailsByTmdbId: async suggestion => ({ ...suggestion, watchProviders: [] }) },
+    '@/lib/library-sync': {}, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}), '@/lib/tmdb': { getDramaDetailsByTmdbId: async suggestion => ({ ...suggestion, watchProviders: [] }) },
     '@/lib/date': { monthYearToDate: () => new Date('2020-01-01') },
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': {},
@@ -78,7 +78,7 @@ for (const availability of ['all', 'mine']) {
         getWatchProviders: async () => [],
       },
       '@/lib/services': load('src/lib/services.ts', {}),
-      '@/generated/prisma/enums': {}, 'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': browseFilters,
+      '@/generated/prisma/enums': {}, 'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': browseFilters, '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}),
       '@/lib/date': { localDateString: () => '2026-12-03' },
     });
     // "all": an origin filter empties the page; "mine": the title isn't on the chosen service.

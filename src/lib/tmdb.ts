@@ -4,6 +4,7 @@ import { tmdbApiKey } from "@/lib/env";
 import { createTmdbRequester } from "@/lib/tmdb-request";
 import { seasonsFromTmdb, type TmdbSeasonEntry } from "@/lib/tmdb-seasons";
 import { originCountryFrom, serializeAltTitles } from "@/lib/titles";
+import { STAND_IN_REGION, standInEntries } from "@/lib/stand-ins";
 
 // Throws at import (and at startup, via src/instrumentation.ts) if the key is missing.
 export const TMDB_API_KEY = tmdbApiKey();
@@ -357,6 +358,8 @@ export interface WatchProvider {
   id: number;
   name: string;
   logoPath: string | null;
+  /** Set on a stand-in listing from another region: Viki or iQIYI from the US (Phase 4.10). */
+  region?: string;
 }
 
 
@@ -378,8 +381,19 @@ interface TmdbWatchProvidersResponse {
   >;
 }
 
-/** Subscription, free and ad-supported services for one region, deduplicated. */
+/**
+ * Subscription, free and ad-supported services for one region, deduplicated,
+ * plus Viki and iQIYI from the US listing when the region has no entry for
+ * them (Phase 4.10, marked `region: "US"`). Same response, no extra request.
+ */
 function providersForRegion(data: TmdbWatchProvidersResponse | undefined, watchRegion: string): WatchProvider[] {
+  return [
+    ...ownProviders(data, watchRegion),
+    ...standInEntries(data?.results, watchRegion).map(entry => ({ id: entry.provider_id, name: entry.provider_name, logoPath: entry.logo_path, region: STAND_IN_REGION })),
+  ];
+}
+
+function ownProviders(data: TmdbWatchProvidersResponse | undefined, watchRegion: string): WatchProvider[] {
   const region = data?.results?.[watchRegion];
   const entries = [
     ...(region?.flatrate ?? []),

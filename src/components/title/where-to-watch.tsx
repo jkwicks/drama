@@ -4,6 +4,7 @@ import { countryName } from "@/lib/regions"
 import { ProviderLogo } from "@/components/media/provider-logo"
 import { RetryButton } from "@/components/retry-button"
 import type { AvailableService } from "@/lib/availability"
+import { STAND_IN_NOTE } from "@/lib/stand-ins"
 
 function OfferNote({ service }: { service: AvailableService }) {
   if (!service.offers.length) return null
@@ -32,6 +33,7 @@ export async function WhereToWatch({ tmdbId, region, providerIds }: { tmdbId: nu
       {availability.groups.map(group => (
         <div key={group.key} className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold">{group.label}</h3>
+          {group.key === "standin" && <p className="-mt-1 text-xs text-muted-foreground">{STAND_IN_NOTE}. Viki licenses shows region by region.</p>}
           <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {group.services.map(service => (
               <li key={service.id} className={`flex min-h-16 items-center gap-3 rounded-xl p-2 pr-2 ring-1 ${service.yours ? "bg-rating/8 ring-rating/40" : "bg-surface-1 ring-white/8"}`}>

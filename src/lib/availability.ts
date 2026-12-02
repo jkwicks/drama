@@ -1,4 +1,5 @@
 import { groupStreamingProviders, subscriptionProviderIds } from "@/lib/services";
+import { STAND_IN_REGION, standInEntries } from "@/lib/stand-ins";
 
 /** One service in TMDB's per-region watch/providers response. */
 export interface TmdbOfferEntry {
@@ -18,7 +19,7 @@ export interface TmdbRegionOffers {
   buy?: TmdbOfferEntry[];
 }
 
-export type AvailabilityGroupKey = "subscription" | "free" | "ads" | "rentbuy";
+export type AvailabilityGroupKey = "subscription" | "free" | "ads" | "rentbuy" | "standin";
 
 export interface AvailableService {
   id: number;
@@ -28,6 +29,8 @@ export interface AvailableService {
   yours: boolean;
   /** For Rent/Buy: which of the two. */
   offers: ("rent" | "buy")[];
+  /** Set for a stand-in listing from another region (Phase 4.10). */
+  region?: string;
 }
 
 export interface AvailabilityGroup {
@@ -88,4 +91,22 @@ export function groupAvailability(offers: TmdbRegionOffers | undefined, region: 
     if (services.length) groups.push({ key: group.key, label: group.label, services });
   }
   return { region, link: offers?.link ?? null, groups };
+}
+
+/**
+ * The title page's groups (Phase 4.10): your region's groups, then Viki and
+ * iQIYI from the US listing as their own last group, "Probably available
+ * (US listing)", when your region has no entry for them.
+ */
+export function groupAvailabilityWithStandIns(results: Record<string, TmdbRegionOffers> | undefined, region: string, selectedIds: number[]): TitleAvailability {
+  const availability = groupAvailability(results?.[region], region, selectedIds);
+  const selected = new Set(subscriptionProviderIds(selectedIds));
+  const standIns = standInEntries(results, region).map(entry => ({
+    id: entry.provider_id, name: entry.provider_name, logoPath: entry.logo_path,
+    yours: selected.has(entry.provider_id), offers: [] as ("rent" | "buy")[], region: STAND_IN_REGION,
+  })).sort((a, b) => Number(b.yours) - Number(a.yours) || a.name.localeCompare(b.name));
+  if (standIns.length) availability.groups.push({ key: "standin", label: `Probably available (${STAND_IN_REGION} listing)`, services: standIns });
+  // TMDB's watch page for your region still lists the US services under its own region switcher.
+  if (!availability.link && standIns.length) availability.link = results?.[STAND_IN_REGION]?.link ?? null;
+  return availability;
 }

@@ -22,7 +22,8 @@ function load(file, dependencies) {
 const plain = value => JSON.parse(JSON.stringify(value));
 
 const services = load('src/lib/services.ts', {});
-const availability = load('src/lib/availability.ts', { '@/lib/services': services });
+const standIns = load('src/lib/stand-ins.ts', {});
+const availability = load('src/lib/availability.ts', { '@/lib/services': services, '@/lib/stand-ins': standIns });
 const entry = (id, name, display_priority = 10) => ({ provider_id: id, provider_name: name, logo_path: `/${id}.png`, display_priority });
 
 test('Availability: grouped by offer type, your services first, ad tiers folded into their service', () => {
@@ -83,4 +84,19 @@ test('Similar: recommendations first, falling back to similar titles, never the 
   }).getSimilarTitles(5);
   assert.deepEqual(calls, ['/tv/5/recommendations', '/tv/5/similar']);
   assert.deepEqual(plain(similar.map(s => s.tmdbId)), [6]);
+});
+
+test('Viki and iQIYI: US listings form their own last group, unless your region lists them', () => {
+  const results = {
+    AU: { link: 'https://www.themoviedb.org/tv/1/watch?locale=AU', flatrate: [entry(8, 'Netflix')] },
+    US: { flatrate: [entry(344, 'Rakuten Viki'), entry(8, 'Netflix'), entry(581, 'iQIYI')] },
+  };
+  const result = availability.groupAvailabilityWithStandIns(results, 'AU', [8, 344]);
+  assert.deepEqual(plain(result.groups.map(g => g.key)), ['subscription', 'standin']);
+  assert.equal(result.groups[1].label, 'Probably available (US listing)');
+  assert.deepEqual(plain(result.groups[1].services.map(s => [s.name, s.yours, s.region])), [['Rakuten Viki', true, 'US'], ['iQIYI', false, 'US']]);
+  const native = availability.groupAvailabilityWithStandIns({ ...results, AU: { flatrate: [entry(344, 'Rakuten Viki')] } }, 'AU', [344]);
+  assert.deepEqual(plain(native.groups.map(g => g.key)), ['subscription', 'standin'], 'iQIYI still from the US');
+  assert.deepEqual(plain(native.groups[1].services.map(s => s.id)), [581], 'Viki comes from your own region');
+  assert.equal(availability.groupAvailabilityWithStandIns(results, 'US', [344]).groups.some(g => g.key === 'standin'), false);
 });

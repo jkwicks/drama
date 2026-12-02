@@ -31,7 +31,7 @@ function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) 
     'next/cache': { revalidatePath() {} }, 'next/headers': {},
     '@/lib/streaming-preferences': streaming,
     '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama } },
-    '@/lib/library-sync': {}, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}), '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': date,
+    '@/lib/library-sync': {}, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}), '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': date,
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasons, '@/generated/prisma/enums': { WatchStatus: status },
     '@/lib/action-result': actionResult,
@@ -73,7 +73,7 @@ test('Search distinguishes empty results from failures and configures HTTP timeo
   let fail = false;
   const api = load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
     axios: { defaults: {}, getAdapter: () => undefined, create(options) {
       assert.equal(options.timeout, 10000);
       return { get: async () => { if (fail) throw new Error('Outage'); return { data: { results: [] } }; } };
@@ -89,7 +89,7 @@ test('A failed provider lookup affects one card, is not cached, and regions are 
   let fail = true;
   const lookups = [];
   const api = load('src/lib/catalog.ts', {
-    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': load('src/lib/browse-filters.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
+    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': load('src/lib/browse-filters.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/streaming-preferences': streaming, '@/lib/services': services,
     '@/generated/prisma/enums': {}, '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
     '@/lib/tmdb': {
@@ -118,7 +118,7 @@ test('A failed provider lookup affects one card, is not cached, and regions are 
 test('No subscriptions: "not on my services" keeps every title and sends no provider filter', async () => {
   const calls = [];
   const api = load('src/lib/catalog.ts', {
-    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': load('src/lib/browse-filters.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
+    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': load('src/lib/browse-filters.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU', providerIds: [] }) },
     '@/lib/services': services, '@/generated/prisma/enums': {},
     '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
@@ -178,13 +178,13 @@ test('Streaming tiers group into main services while retaining availability IDs 
   assert.deepEqual(Array.from(services.matchedServices(providers, [8, 9]), p => p.label), ['Netflix', 'Amazon Prime Video']);
   assert.deepEqual(Array.from(services.matchedServices([providers[0], providers[2]], [8, 9]), p => p.label), ['Netflix', 'Amazon Prime Video']);
   assert.ok(services.subscriptionProviderIds([1796]).includes(8));
-  const stored = load('src/lib/watch-providers.ts', { '@/lib/services': services });
+  const stored = load('src/lib/watch-providers.ts', { '@/lib/services': services, '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}) });
   assert.equal(stored.parseWatchProviders(JSON.stringify({ region: 'AU', providers })).length, 4);
   assert.equal(stored.parseWatchProviders(JSON.stringify(providers)).length, 4);
 });
 
 test('Stored provider data retains its region and supports legacy US arrays', () => {
-  const api = load('src/lib/watch-providers.ts', { '@/lib/services': services });
+  const api = load('src/lib/watch-providers.ts', { '@/lib/services': services, '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}) });
   const raw = api.serializeWatchProviders([{ id: 8, name: 'Netflix' }], 'AU');
   assert.equal(api.watchProvidersRegion(raw), 'AU');
   assert.equal(api.parseWatchProviders(raw)[0].id, 8);

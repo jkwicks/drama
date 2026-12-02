@@ -6,6 +6,7 @@ import { groupStreamingProviders, subscriptionProviderIds } from "@/lib/services
 import { DEFAULT_FILTERS, type BrowseFilters } from "@/lib/browse-filters";
 import { localDateString } from "@/lib/date";
 import { WatchStatus } from "@/generated/prisma/enums";
+import { STAND_IN_REGION, isStandInProvider, usesStandIns } from "@/lib/stand-ins";
 
 const ALL_ORIGINS = ["KR", "CN", "TW", "HK"];
 const MAX_TMDB_PAGE = 500;
@@ -22,6 +23,7 @@ interface TmdbCatalogItem {
   first_air_date: string | null;
   vote_average: number;
   vote_count?: number;
+  popularity?: number;
   origin_country?: string[];
   original_language?: string;
   genre_ids?: number[];
@@ -107,6 +109,22 @@ export function discoverParams(filters: BrowseFilters, region: string, myProvide
   return params;
 }
 
+/**
+ * Merges discover pages from separate queries (your region, and US listings
+ * for Viki/iQIYI, Phase 4.10) in the chosen sort order, without duplicates.
+ * Each "Load more" takes the next page of every query, so the order across
+ * pages is approximate.
+ */
+export function mergeDiscoverResults(lists: TmdbCatalogItem[][], sort: BrowseFilters["sort"]): TmdbCatalogItem[] {
+  if (lists.length === 1) return lists[0];
+  const key = (item: TmdbCatalogItem): number | string =>
+    sort === "top" ? item.vote_average : sort === "newest" ? item.first_air_date ?? "" : item.popularity ?? 0;
+  const seen = new Set<number>();
+  return lists.flat()
+    .sort((a, b) => { const ka = key(a), kb = key(b); return ka < kb ? 1 : ka > kb ? -1 : 0; })
+    .filter(item => !seen.has(item.id) && seen.add(item.id));
+}
+
 /** Search has no server-side filters: they apply to this page of results only. */
 function filterSearchPage(results: TmdbCatalogItem[], filters: BrowseFilters): TmdbCatalogItem[] {
   const origins = filters.origins.length ? filters.origins : ALL_ORIGINS;
@@ -148,9 +166,17 @@ export async function getCatalogPage(opts: Partial<BrowseFilters> & { page?: num
       results = filterSearchPage(data.results, filters);
       totalPages = data.totalPages;
     } else {
-      const data = await fetchTmdbPage("/discover/tv", discoverParams(filters, preferences.region, preferences.providerIds, page));
-      results = data.results;
-      totalPages = data.totalPages;
+      // Viki and iQIYI are found through US listings (Phase 4.10): with other
+      // services selected too, both queries run and their pages are merged.
+      const standIns = usesStandIns(preferences.region) ? filters.services.filter(key => isStandInProvider(Number(key))) : [];
+      const own = filters.services.filter(key => !standIns.includes(key));
+      const queries = [
+        ...(!standIns.length || own.length ? [discoverParams({ ...filters, services: own }, preferences.region, preferences.providerIds, page)] : []),
+        ...(standIns.length ? [discoverParams({ ...filters, services: standIns }, STAND_IN_REGION, [], page)] : []),
+      ];
+      const pages = await Promise.all(queries.map(params => fetchTmdbPage("/discover/tv", params)));
+      results = mergeDiscoverResults(pages.map(p => p.results), filters.sort);
+      totalPages = Math.max(...pages.map(p => p.totalPages));
     }
 
     const tracked = await prisma.drama.findMany({
@@ -179,7 +205,7 @@ export async function getCatalogPage(opts: Partial<BrowseFilters> & { page?: num
         country: inferCountry(item),
         originCountry: item.origin_country?.[0] ?? null,
         providers,
-        services: providers ? groupStreamingProviders(providers).filter(p => p.providerIds.some(id => selected.has(id))).map(p => ({ id: p.id, name: p.name, logoPath: p.logoPath })) : [],
+        services: providers ? groupStreamingProviders(providers).filter(p => p.providerIds.some(id => selected.has(id))).map(p => ({ id: p.id, name: p.name, logoPath: p.logoPath, ...(p.region && { region: p.region }) })) : [],
         library: trackedByTmdbId.get(item.id) ?? null,
       };
     });

@@ -47,7 +47,7 @@ test('Browse: a reversed year range is swapped, pages are capped, and filters ar
 });
 
 test('Browse: Netflix + Korean asks TMDB for Netflix (with its ad tier) in your region, Korean dramas only', () => {
-  const required = { 'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': exports, '@/lib/date': { localDateString: () => '2026-12-03' },
+  const required = { 'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': exports, '@/lib/stand-ins': {}, '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/streaming-preferences': {}, '@/lib/prisma': {}, '@/lib/tmdb': {}, '@/generated/prisma/enums': {} };
   const servicesModule = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/services.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: servicesModule });
@@ -64,4 +64,38 @@ test('Browse: Netflix + Korean asks TMDB for Netflix (with its ad tier) in your 
   const missing = plain(catalog.discoverParams(parseBrowseParams(new URLSearchParams('availability=missing&sort=newest')), 'AU', [8], 1));
   assert.equal(missing.without_watch_providers, '8|1796');
   assert.equal(missing['first_air_date.lte'], '2026-12-03');
+});
+
+test('Browse with Viki and Netflix: an AU query for Netflix and a US query for Viki, merged by popularity', async () => {
+  const calls = [];
+  const servicesModule = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/services.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: servicesModule });
+  const standIns = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/stand-ins.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: standIns });
+  const required = {
+    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': exports, '@/lib/stand-ins': {}, '@/lib/date': { localDateString: () => '2026-12-03' },
+    '@/lib/services': servicesModule, '@/lib/stand-ins': standIns, '@/generated/prisma/enums': {},
+    '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU', providerIds: [8, 344] }) },
+    '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
+    '@/lib/tmdb': {
+      inferCountry: () => 'KR', getWatchProviders: async () => [],
+      tmdb: { get: async (_path, { params }) => {
+        calls.push(params);
+        return { data: { total_pages: params.watch_region === 'US' ? 4 : 2, results: params.watch_region === 'US'
+          ? [{ id: 2, name: 'Viki show', popularity: 50, vote_average: 7 }, { id: 3, name: 'Both', popularity: 10, vote_average: 7 }]
+          : [{ id: 1, name: 'Netflix show', popularity: 90, vote_average: 7 }, { id: 3, name: 'Both', popularity: 10, vote_average: 7 }] } };
+      } },
+    },
+  };
+  const catalog = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/catalog.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, {
+    exports: catalog, require: name => { if (!(name in required)) throw new Error(`Unexpected dependency: ${name}`); return required[name]; }, console: { warn() {} },
+  });
+  const page = await catalog.getCatalogPage({ services: ['8', '344'] });
+  assert.deepEqual(plain(calls.map(c => [c.watch_region, c.with_watch_providers])), [['AU', '8|1796'], ['US', '344']]);
+  assert.deepEqual(plain(page.items.map(i => i.tmdbId)), [1, 2, 3]);
+  assert.equal(page.totalPages, 4);
+  calls.length = 0;
+  await catalog.getCatalogPage({ services: ['344'] });
+  assert.deepEqual(plain(calls.map(c => c.watch_region)), ['US'], 'Viki alone: one US query');
 });

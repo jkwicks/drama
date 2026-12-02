@@ -43,5 +43,5 @@ export function yourServicesFor(watchProviders: string | null, region: string, p
   const selected = new Set(subscriptionProviderIds(providerIds));
   return groupStreamingProviders(parseWatchProviders(watchProviders))
     .filter(p => p.providerIds.some(id => selected.has(id)))
-    .map(p => ({ id: p.id, name: p.name, logoPath: p.logoPath }));
+    .map(p => ({ id: p.id, name: p.name, logoPath: p.logoPath, ...(p.region && { region: p.region }) }));
 }

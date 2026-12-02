@@ -165,7 +165,7 @@ test('tmdb.ts sends every request through the requester', async () => {
   let created;
   const tmdb = load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    '@/lib/tmdb-request': { createTmdbRequester: (transport) => ({ wraps: transport }) }, '@/lib/tmdb-seasons': {}, '@/lib/titles': {},
+    '@/lib/tmdb-request': { createTmdbRequester: (transport) => ({ wraps: transport }) }, '@/lib/tmdb-seasons': {}, '@/lib/titles': {}, '@/lib/stand-ins': {},
     '@/lib/streaming-preferences': {},
     axios: {
       defaults: { adapter: ['http'] },

@@ -1,6 +1,6 @@
 import { cache } from "react";
 import { tmdb, inferCountry, creditsFromTmdb, type CreditEntry, type TmdbAggregateCastMember } from "@/lib/tmdb";
-import { groupAvailability, type TitleAvailability, type TmdbRegionOffers } from "@/lib/availability";
+import { groupAvailabilityWithStandIns, type TitleAvailability, type TmdbRegionOffers } from "@/lib/availability";
 
 export interface TitleSeason {
   seasonNumber: number;
@@ -107,7 +107,7 @@ export const getTitleDetails = cache(async (tmdbId: number): Promise<TitleDetail
  */
 export async function getTitleAvailability(tmdbId: number, region: string, selectedIds: number[]): Promise<TitleAvailability> {
   const { data } = await tmdb.get<{ results?: Record<string, TmdbRegionOffers> }>(`/tv/${tmdbId}/watch/providers`);
-  return groupAvailability(data.results?.[region], region, selectedIds);
+  return groupAvailabilityWithStandIns(data.results, region, selectedIds);
 }
 
 export interface TitleCardData {

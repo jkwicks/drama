@@ -26,7 +26,7 @@ const streaming = { getStreamingPreferences: async () => ({ region: 'AU', provid
 function catalogWith(failingIds) {
   return load('src/lib/catalog.ts', {
     '@/lib/streaming-preferences': streaming, '@/lib/services': services, '@/generated/prisma/enums': {},
-    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': browseFilters, '@/lib/date': { localDateString: () => '2026-12-03' },
+    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': browseFilters, '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
     '@/lib/tmdb': {
       tmdb: { get: async () => ({ data: { total_pages: 1, results: [1, 2, 3].map(id => ({ id, name: `Show ${id}`, vote_average: 5, origin_country: ['KR'] })) } }) },
@@ -59,16 +59,26 @@ test('Catalog: the availability filter keeps titles whose availability is unknow
 function tmdbWith(failing) {
   return load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
     '@/lib/streaming-preferences': streaming,
     axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path) {
       if (failing.some(pattern => path.endsWith(pattern))) throw new Error('Timeout');
-      if (path.endsWith('/watch/providers')) return { data: { results: { AU: { flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: null }] } } } };
+      if (path.endsWith('/watch/providers')) return { data: { results: {
+        AU: { flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: null }] },
+        US: { flatrate: [{ provider_id: 344, provider_name: 'Rakuten Viki', logo_path: null }, { provider_id: 8, provider_name: 'Netflix', logo_path: null }] },
+      } } };
       return { data: { name: 'Show', overview: 'Synopsis', genres: [], seasons: [{ season_number: 1, episode_count: 16 }], status: 'Ended',
         aggregate_credits: { cast: [{ id: 1, name: 'Actor', order: 0 }] } } };
     } }) },
   });
 }
+
+test('Phase 4.10: availability lookups add Viki from the US listing, marked US, and nothing else from the US', async () => {
+  const providers = JSON.parse(JSON.stringify(await tmdbWith([]).getWatchProviders(1, { strict: true, region: 'AU' })));
+  assert.deepEqual(providers, [{ id: 8, name: 'Netflix', logoPath: null }, { id: 344, name: 'Rakuten Viki', logoPath: null, region: 'US' }]);
+  const us = JSON.parse(JSON.stringify(await tmdbWith([]).getWatchProviders(1, { strict: true, region: 'US' })));
+  assert.equal(us.find(p => p.id === 344).region, undefined, 'in the US it is a normal listing');
+});
 
 test('Show details: a failed providers call keeps the synopsis, cast and seasons', async () => {
   const details = await tmdbWith(['/watch/providers']).getShowDetails(1);
@@ -79,7 +89,7 @@ test('Show details: a failed providers call keeps the synopsis, cast and seasons
   assert.equal(details.providersError, true);
   const ok = await tmdbWith([]).getShowDetails(1);
   assert.equal(ok.providersError, false);
-  assert.equal(ok.watchProviders.length, 1);
+  assert.equal(ok.watchProviders.length, 2); // Netflix, and Viki from the US listing (Phase 4.10)
 });
 
 test('Show details: a failed details request still fails the dialog', async () => {
@@ -220,9 +230,10 @@ function preferencesWith({ row = null, cookie, cookieStore = true } = {}) {
   return { api, store };
 }
 
-test('Preferences: Australia with five services when nothing is saved', async () => {
+// Phase 4.10 adds Viki (344) and iQIYI (581), matched through US listings.
+test('Preferences: Australia with five services plus Viki and iQIYI when nothing is saved', async () => {
   const { api, store } = preferencesWith();
-  assert.deepEqual(JSON.parse(JSON.stringify(await api.getStreamingPreferences())), { region: 'AU', providerIds: [8, 119, 337, 132, 135] });
+  assert.deepEqual(JSON.parse(JSON.stringify(await api.getStreamingPreferences())), { region: 'AU', providerIds: [8, 119, 337, 132, 135, 344, 581] });
   assert.equal(store.writes, 0);
   const noRequest = preferencesWith({ cookieStore: false });
   assert.equal((await noRequest.api.getStreamingPreferences()).region, 'AU');
@@ -264,7 +275,8 @@ test('Prime Video: the Australian ID (119) and its ad tier match a Prime subscri
 
 const HOUR = 60 * 60 * 1000;
 const NOW = Date.parse('2026-12-02T12:00:00Z');
-const au = (credits = 1) => ({ watchProviders: '{"region":"AU","providers":[]}', creditCount: credits });
+// Up to date since Phase 4.10: the Viki/iQIYI US listing was looked up too (standIns).
+const au = (credits = 1) => ({ watchProviders: '{"region":"AU","providers":[],"standIns":"US"}', creditCount: credits });
 function candidate(id, fields) {
   return { id, tmdbId: Number(id.replace(/\D/g, '')) || 1, title: id, originalTitle: null, posterPath: null, releaseYear: null, country: 'KR',
     status: 'COMPLETED', airingSyncedAt: null, watchProvidersSyncedAt: new Date(NOW - 24 * HOUR), ...au(), ...fields };
@@ -274,7 +286,7 @@ function backgroundWith(rows, sync = async () => {}) {
   const api = load('src/lib/background-refresh.ts', {
     '@/lib/prisma': { prisma: { drama: { findMany: async () => rows.map(({ creditCount, ...row }) => ({ ...row, _count: { credits: creditCount } })) } } },
     '@/lib/library-sync': { syncDramaFromTmdb: async (drama, region) => { synced.push([drama.id, region]); await sync(drama); } },
-    '@/lib/watch-providers': load('src/lib/watch-providers.ts', { '@/lib/services': services }),
+    '@/lib/watch-providers': load('src/lib/watch-providers.ts', { '@/lib/services': services, '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}) }),
     '@/generated/prisma/enums': { WatchStatus: { WATCHING: 'WATCHING' } },
   }, { console: { warn() {}, error() {}, info() {} } });
   return { api, synced };
@@ -288,12 +300,13 @@ test('Background refresh picks stale Watching titles first, then region and cast
     candidate('legacy-us', { watchProviders: '[{"id":8,"name":"Netflix"}]', watchProvidersSyncedAt: new Date(NOW - 90 * 24 * HOUR) }),
     candidate('no-cast', { creditCount: 0, watchProvidersSyncedAt: new Date(NOW - 5 * 24 * HOUR) }),
     candidate('no-providers', { watchProviders: null, watchProvidersSyncedAt: null }),
+    candidate('before-4-10', { watchProviders: '{"region":"AU","providers":[]}', watchProvidersSyncedAt: new Date(NOW - 10 * 24 * HOUR) }),
     candidate('up-to-date', {}),
   ];
   const { api } = backgroundWith(rows);
   const picked = api.pickRefreshTitles(rows, 'AU', NOW);
   assert.deepEqual(picked.watching.map(d => d.id), ['w-never', 'w-stale']);
-  assert.deepEqual(picked.catchUp.map(d => d.id), ['no-providers', 'legacy-us', 'no-cast']);
+  assert.deepEqual(picked.catchUp.map(d => d.id), ['no-providers', 'legacy-us', 'before-4-10', 'no-cast']);
 });
 
 test('Background refresh caps a run at 10 Watching and 20 catch-up titles', () => {

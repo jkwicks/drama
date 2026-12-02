@@ -40,7 +40,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false,
   const requests = [];
   const tmdb = load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
     axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path, config) {
       requests.push([path, config?.params?.append_to_response]);
       if (failure === 'request' && path === '/tv/1') throw new Error('Temporary outage');
@@ -84,7 +84,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false,
   const enums = { WatchStatus: { WATCHING: 'WATCHING' } };
   const sync = load('src/lib/library-sync.ts', {
     '@/lib/prisma': { prisma }, '@/lib/tmdb': tmdb, '@/generated/prisma/enums': enums,
-    '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
+    '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
   });
   const actions = load('src/app/actions.ts', {
     'next/headers': { cookies: async () => ({ get: () => undefined }) },
@@ -92,7 +92,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false,
     'next/cache': { revalidatePath: () => { revalidated = true; } },
     '@/lib/queue': {}, '@/lib/prisma': { prisma },
     '@/lib/tmdb': tmdb,
-    '@/lib/library-sync': sync, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
+    '@/lib/library-sync': sync, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
     '@/lib/date': {},
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': {},

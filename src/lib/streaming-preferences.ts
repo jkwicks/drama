@@ -15,10 +15,11 @@ export const STREAMING_COOKIE = "drama-streaming";
  * Australia, with Netflix, Amazon Prime Video, Disney+, SBS On Demand and
  * ABC iview: IDs from TMDB's /watch/providers/tv?watch_region=AU list
  * (checked 2 Dec 2026). Prime Video is 119 in Australia, not the US 9.
- * Rakuten Viki and iQIYI have no Australian availability data in TMDB, so
- * they can't be matched and aren't included.
+ * Rakuten Viki (344) and iQIYI (581) have no Australian data in TMDB; they
+ * match through their US listings (Phase 4.10, owner's request of 2 Dec 2026).
+ * A saved selection isn't changed.
  */
-export const DEFAULT_STREAMING: StreamingPreferences = { region: "AU", providerIds: [8, 119, 337, 132, 135] };
+export const DEFAULT_STREAMING: StreamingPreferences = { region: "AU", providerIds: [8, 119, 337, 132, 135, 344, 581] };
 
 export function validateStreamingPreferences(value: StreamingPreferences): StreamingPreferences {
   if (!value || typeof value.region !== "string" || !/^[A-Z]{2}$/.test(value.region) ||

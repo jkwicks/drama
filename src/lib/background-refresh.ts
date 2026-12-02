@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { syncDramaFromTmdb, type SyncableDrama } from "@/lib/library-sync";
-import { watchProvidersRegion } from "@/lib/watch-providers";
+import { hasStandInListings, watchProvidersRegion } from "@/lib/watch-providers";
 import { WatchStatus } from "@/generated/prisma/enums";
 
 /**
@@ -12,6 +12,7 @@ import { WatchStatus } from "@/generated/prisma/enums";
  *    oldest first, so airing dates stay current without a manual refresh;
  * 2. then up to 20 titles that still need catching up, oldest sync first:
  *    availability stored for another region (legacy arrays count as US),
+ *    or stored before Viki and iQIYI's US listings were added (Phase 4.10),
  *    or no cast with TMDB person IDs yet (Phase 2.8).
  * A failure leaves that title's stored data untouched and moves on.
  *
@@ -54,7 +55,7 @@ export function pickRefreshTitles(
   const chosen = new Set(watching.map((d) => d.id));
   const catchUp = candidates
     .filter((d) => !chosen.has(d.id) &&
-      (d.creditCount === 0 || !d.watchProviders || watchProvidersRegion(d.watchProviders) !== region))
+      (d.creditCount === 0 || !d.watchProviders || watchProvidersRegion(d.watchProviders) !== region || !hasStandInListings(d.watchProviders, region)))
     .sort((a, b) => time(a.watchProvidersSyncedAt) - time(b.watchProvidersSyncedAt))
     .slice(0, MAX_CATCH_UP_PER_RUN);
   return { watching, catchUp };

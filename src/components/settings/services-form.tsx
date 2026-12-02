@@ -8,6 +8,7 @@ import { saveStreamingPreferences } from "@/app/actions"
 import { errorMessage, unwrap } from "@/lib/action-result"
 import { subscriptionProviderIds } from "@/lib/services"
 import type { ServiceOption } from "@/lib/streaming-options"
+import { STAND_IN_NOTE } from "@/lib/stand-ins"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -67,7 +68,10 @@ export function ServicesForm({ region, regionName, savedRegion, savedIds, servic
           className={cn("flex min-h-14 w-full items-center gap-3 rounded-xl p-2 pr-3 text-left text-sm ring-1 transition-colors duration-(--dur-fast)",
             on ? "bg-primary/14 ring-primary" : "bg-surface-1 ring-white/8 hover:bg-surface-2")}>
           <ProviderLogo provider={service} size="md" />
-          <span className="flex-1 font-medium">{service.name}</span>
+          <span className="flex flex-1 flex-col">
+            <span className="font-medium">{service.name}</span>
+            {service.region && <span className="text-xs text-muted-foreground">{STAND_IN_NOTE}</span>}
+          </span>
           <span className={cn("flex size-6 items-center justify-center rounded-full ring-1", on ? "bg-primary text-primary-foreground ring-primary" : "ring-white/25")}>
             {on && <CheckIcon className="size-4" aria-hidden="true" />}
           </span>

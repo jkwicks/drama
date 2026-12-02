@@ -36,7 +36,7 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
     const providers = current ? groupStreamingProviders(parseWatchProviders(drama.watchProviders)) : []
     for (const p of providers) {
       const key = String(p.id)
-      const toggle = toggles.get(key) ?? { key, id: p.id, name: p.name, logoPath: p.logoPath, count: 0, yours: p.providerIds.some(id => selected.has(id)) }
+      const toggle = toggles.get(key) ?? { key, id: p.id, name: p.name, logoPath: p.logoPath, ...(p.region && { region: p.region }), count: 0, yours: p.providerIds.some(id => selected.has(id)) }
       toggle.count = (toggle.count ?? 0) + 1
       toggles.set(key, toggle)
     }
@@ -47,7 +47,7 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
       viewings: viewings.map(({ _count: _episodes, ...viewing }) => { void _episodes; return viewing }),
       progress: drama.status === "WATCHING" ? watchingProgress(viewings) : null,
       serviceKeys: providers.map(p => String(p.id)),
-      services: providers.filter(p => p.providerIds.some(id => selected.has(id))).map(p => ({ id: p.id, name: p.name, logoPath: p.logoPath })),
+      services: providers.filter(p => p.providerIds.some(id => selected.has(id))).map(p => ({ id: p.id, name: p.name, logoPath: p.logoPath, ...(p.region && { region: p.region }) })),
       personIds: credits.map(c => c.personId),
     }
   })
