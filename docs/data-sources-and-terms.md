@@ -158,7 +158,7 @@ Where they appear: the app footer and **Settings › About** (Phase 4.2). Until 
 |---|---|---|
 | In-memory provider cache (`catalog.ts`) | 6 hours | Fine |
 | In-memory genre cache (`recommender.ts`) | 1 week (Phase 2.1) | Fine. Before Phase 2 it lasted as long as the server process. |
-| Nightly SQLite backups (`~/DramaBackups`) | 30 days (Phase 0.3) | Fine |
+| Nightly SQLite backups (iCloud Drive `DramaBackups`, or `DRAMA_BACKUP_DIR`) | 30 days (Phase 0.3) | Fine |
 | Manual JSON exports (Backup & recovery) | Kept for as long as you keep the files | Delete or replace exports more than 6 months old, or re-export after a refresh. |
 | `.run/drama-before-recovery-2026-10-05.db` | Indefinite | Delete once Phase 0 backups exist, and **by 25 Feb 2027 at the latest**. |
 
@@ -198,7 +198,7 @@ Baseline on 2 Dec 2026: 328 rows, oldest sync `2026-08-25`, newest `2026-10-06`.
 | API key valid | Load Browse | Results appear. (A 401 means the key was revoked or changed; rotate it in TMDB account settings and `.env`.) |
 | TMDB errors | `grep -c "TMDB" .run/server.log` and look at recent lines | No sustained 429s or timeouts |
 | Background refresh running (Phase 2.5) | Watching titles' `airingSyncedAt` | Within 24 h |
-| Backups | `ls -lt ~/DramaBackups \| head` | Last night's backup exists and is not empty |
+| Backups | `ls -lt ~/Library/Mobile\ Documents/com~apple~CloudDocs/DramaBackups \| head` | Last night's backup exists and is not empty |
 | Availability region | Settings shows **AU**; cards show AU availability | No titles stuck with "availability hidden" from another region |
 | Link-outs (Phase 4.8) | Open 3 actor pages | MyDramaList and AsianWiki buttons, where present, open the right page |
 
