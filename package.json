@@ -11,7 +11,9 @@
     "server:stop": "scripts/server.sh stop",
     "server:restart": "scripts/server.sh restart",
     "server:status": "scripts/server.sh status",
-    "db:backup": "scripts/backup-db.sh"
+    "db:backup": "scripts/backup-db.sh",
+    "postinstall": "prisma generate",
+    "verify": "node --test scripts/*.test.mjs && npm run lint && tsc --noEmit && prisma validate && NEXT_DIST_DIR=.next-verify next build"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
@@ -42,5 +44,11 @@
     "prisma": "^7.9.1",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true,
+    "prisma@7.9.1": true,
+    "@prisma/engines@7.9.1": true,
+    "unrs-resolver@1.12.2": true
   }
 }
