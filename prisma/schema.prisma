@@ -1,0 +1,76 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+enum Country {
+  KR
+  CN
+  OTHER
+}
+
+enum WatchStatus {
+  COMPLETED
+  WATCHING
+  PLAN_TO_WATCH
+  DROPPED
+}
+
+model Drama {
+  id            String       @id @default(cuid())
+  tmdbId        Int?         @unique
+  title         String
+  originalTitle String?
+  country       Country
+  overview      String?
+  posterPath    String?
+  backdropPath  String?
+  releaseYear   Int?
+  genres        String? // comma separated
+  cast          String? // comma separated
+  status        WatchStatus  @default(PLAN_TO_WATCH)
+  rating        Int? // 1 to 10
+  liked         Boolean      @default(false)
+  lastWatched   DateTime?
+
+  // Manual ordering within a status group (currently used to drag-reorder
+  // Plan to Watch). Ties break by title, so untouched rows stay alphabetical.
+  sortOrder     Int          @default(0)
+
+  // Airing-tracking fields, populated by the "Refresh my library" action for
+  // dramas with status = WATCHING. Raw TMDB signal only; completion date is
+  // derived from these at render time rather than stored.
+  nextEpisodeAirDate DateTime?
+  nextEpisodeNumber  Int?
+  lastEpisodeAirDate DateTime?
+  seasonEpisodeCount Int?
+  tmdbShowStatus     String? // raw TMDB status, e.g. "Returning Series" | "Ended"
+  airingSyncedAt     DateTime?
+
+  // Streaming availability (TMDB "watch providers", configured region), refreshed by
+  // the "Refresh my library" action. JSON {region, providers: [{id, name, logoPath}]}; legacy US arrays supported.
+  // watchProvidersSyncedAt lets the UI flag when this may be stale, since
+  // catalogs change without any signal from TMDB itself.
+  watchProviders         String?
+  watchProvidersSyncedAt DateTime?
+
+  // Season-level watch progress, set from the show details dialog. Comma
+  // separated TMDB season numbers, e.g. "1,2". Season numbers (not a count)
+  // so marking one out of order, or a show whose season 1 was pulled from
+  // TMDB, doesn't desync from what's actually been watched.
+  watchedSeasons String?
+  seasonStatuses String? // JSON map of season numbers to explicitly chosen watch statuses
+
+  removedAt     DateTime?
+
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+}
+

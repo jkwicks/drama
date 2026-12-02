@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+// Execute the real TypeScript modules with isolated HTTP/database dependencies.
+// No live TMDB calls or writes to the user's database.
+function load(file, dependencies) {
+  const exports = {};
+  const code = ts.transpileModule(readFileSync(file, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  }).outputText;
+  vm.runInNewContext(code, {
+    exports,
+    require(name) {
+      if (!(name in dependencies)) throw new Error(`Unexpected dependency: ${name}`);
+      return dependencies[name];
+    },
+    process: { env: { NODE_ENV: 'test' } },
+    console: { warn() {} },
+    setTimeout: (callback) => callback(),
+    Date,
+  }, { filename: file });
+  return exports;
+}
+
+test('Backfill reports entry IDs independently, continues after failure, and retries failed entries', async () => {
+  let fail = true;
+  const writes = [];
+  const actions = load('src/app/actions.ts', {
+    'next/headers': { cookies: async () => ({ get: () => undefined }) },
+    '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
+    'next/cache': { revalidatePath() {} },
+    '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { async upsert({ where }) {
+      if (where.tmdbId === 2 && fail) throw new Error('Write failed');
+      writes.push(where.tmdbId);
+    } } } },
+    '@/lib/tmdb': { getDramaDetailsByTmdbId: async suggestion => ({ ...suggestion, watchProviders: [] }) },
+    '@/lib/date': { monthYearToDate: () => new Date('2020-01-01') },
+    '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
+    '@/lib/watched-seasons': {},
+    '@/generated/prisma/enums': { WatchStatus: { COMPLETED: 'COMPLETED' } },
+  });
+  const entries = [1, 2, 3].map(tmdbId => ({ id: `row-${tmdbId}`, suggestion: { tmdbId, title: `Show ${tmdbId}`, originalTitle: null, posterPath: null, releaseYear: null, country: 'KR' }, month: 1, year: 2020 }));
+  const result = await actions.bulkCommitBackfill(entries);
+  assert.deepEqual(Array.from(result.successfulIds), ['row-1', 'row-3']);
+  assert.deepEqual(Array.from(result.failedIds), ['row-2']);
+  assert.equal(result.committed, 2);
+  assert.equal(result.failed, 1);
+  fail = false;
+  const retry = await actions.bulkCommitBackfill(entries.filter(e => result.failedIds.includes(e.id)));
+  assert.deepEqual(Array.from(retry.successfulIds), ['row-2']);
+  assert.deepEqual(writes, [1, 3, 2]);
+});
+
+for (const availability of ['all', 'mine']) {
+  test(`Empty filtered search page retains later TMDB pages (${availability})`, async () => {
+    const catalog = load('src/lib/catalog.ts', {
+      '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
+      '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
+      '@/lib/tmdb': {
+        tmdb: { get: async () => ({ data: { total_pages: 8, results: [{ id: 1, name: 'Show', origin_country: ['KR'], vote_average: 5 }] } }) },
+        inferCountry: () => availability === 'all' ? 'OTHER' : 'KR',
+        getWatchProviders: async () => [], WATCH_REGION: 'US',
+      },
+      '@/lib/services': { subscriptionProviderIds: ids => ids, matchedServices: () => [] },
+      '@/generated/prisma/enums': {},
+    });
+    const result = await catalog.getCatalogPage({ query: 'Show', page: 2, availability });
+    assert.equal(result.items.length, 0);
+    assert.equal(result.page, 2);
+    assert.equal(result.totalPages, 8);
+  });
+}

@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFileSync, readdirSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+import Database from 'better-sqlite3';
+
+const statuses = { PLAN_TO_WATCH: 'PLAN_TO_WATCH', WATCHING: 'WATCHING', COMPLETED: 'COMPLETED', DROPPED: 'DROPPED' };
+function setup() {
+  const db = new Database(':memory:');
+  const migrations = readdirSync('prisma/migrations').filter(name => !name.endsWith('.toml')).sort();
+  for (const name of migrations) db.exec(readFileSync(`prisma/migrations/${name}/migration.sql`, 'utf8'));
+  let failAfterCreate = false;
+  const encode = value => value instanceof Date ? value.toISOString() : typeof value === 'boolean' ? Number(value) : value;
+  const drama = {
+    async create({ data }) {
+      const row = { createdAt: new Date(), updatedAt: new Date(), ...data };
+      const keys = Object.keys(row);
+      db.prepare(`INSERT INTO Drama (${keys.map(key => `"${key}"`)}) VALUES (${keys.map(() => '?')})`).run(...Object.values(row).map(encode));
+      if (failAfterCreate) throw new Error('Simulated failure after write');
+      return row;
+    },
+    async findFirst({ where }) {
+      for (const condition of where.OR) {
+        const key = Object.keys(condition)[0];
+        const row = db.prepare(`SELECT * FROM Drama WHERE "${key}" = ?`).get(condition[key]);
+        if (row) return row;
+      }
+      return null;
+    },
+    async findMany() { return db.prepare('SELECT * FROM Drama').all().map(row => ({ ...row, liked: Boolean(row.liked) })); },
+    async update({ where, data }) {
+      if (!db.prepare('SELECT id FROM Drama WHERE id = ?').get(where.id)) throw new Error('Missing title');
+      const keys = Object.keys(data);
+      db.prepare(`UPDATE Drama SET ${keys.map(key => `"${key}" = ?`)} WHERE id = ?`).run(...Object.values(data).map(encode), where.id);
+    },
+  };
+  const prisma = { drama, async $transaction(callback) {
+    db.exec('BEGIN');
+    try { const result = await callback({ drama }); db.exec('COMMIT'); return result; }
+    catch (error) { db.exec('ROLLBACK'); throw error; }
+  } };
+  const seasonHelpers = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/watched-seasons.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: seasonHelpers });
+  const dependencies = {
+    'next/headers': {}, 'next/cache': { revalidatePath() {} },
+    '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU' }) },
+    '@/lib/queue': {}, '@/lib/prisma': { prisma },
+    '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => ({ ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }) },
+    '@/lib/date': {}, '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
+    '@/lib/watched-seasons': seasonHelpers, '@/generated/prisma/enums': { WatchStatus: statuses },
+  };
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/app/actions.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+    exports, require: name => { if (!(name in dependencies)) throw new Error(`Unexpected dependency ${name}`); return dependencies[name]; },
+    Date, console, setTimeout, Buffer,
+  });
+  return { actions: exports, db, failWrites() { failAfterCreate = true; } };
+}
+const row = (id, tmdbId) => ({ id, tmdbId, title: `Title ${id}`, country: 'KR', status: 'COMPLETED', liked: true, rating: 9, lastWatched: '2026-01-01T00:00:00.000Z', watchedSeasons: '1,2', sortOrder: 0 });
+const backup = dramas => JSON.stringify({ version: 1, dramas });
+const normalize = value => JSON.parse(JSON.stringify(value));
+
+test('Recovery migration preserves pre-existing drama rows', () => {
+  const db = new Database(':memory:');
+  for (const name of readdirSync('prisma/migrations').filter(name => !name.endsWith('.toml') && !name.startsWith('202610')).sort()) db.exec(readFileSync(`prisma/migrations/${name}/migration.sql`, 'utf8'));
+  db.prepare('INSERT INTO Drama (id, title, country, status, rating, liked, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)').run('original', 'Original title', 'KR', 'COMPLETED', 9, 1, new Date().toISOString());
+  const before = db.prepare('SELECT * FROM Drama').get();
+  db.exec(readFileSync('prisma/migrations/20261004000000_library_recovery/migration.sql', 'utf8'));
+  assert.deepEqual(db.prepare('SELECT * FROM Drama').get(), { ...before, removedAt: null });
+  assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name = 'TMDBConfig'").get().count, 0);
+  db.close();
+});
+test('Backup import skips or replaces duplicates by TMDB ID, retaining the existing library ID', async () => {
+  const { actions, db } = setup();
+  await actions.importLibrary(backup([row('original', 1)]), 'skip');
+  const duplicate = { ...row('other-id', 1), title: 'Corrected title', rating: 4 };
+  assert.deepEqual(normalize(await actions.importLibrary(backup([duplicate]), 'skip')), { imported: 0, skipped: 1 });
+  assert.equal(db.prepare('SELECT title FROM Drama').get().title, 'Title original');
+  await actions.importLibrary(backup([duplicate]), 'replace');
+  assert.deepEqual(db.prepare('SELECT id, title, rating FROM Drama').get(), { id: 'original', title: 'Corrected title', rating: 4 });
+  db.close();
+});
+test('Invalid backup records and duplicate identities fail before writes', async () => {
+  const { actions, db } = setup();
+  for (const invalid of [{ ...row('bad', 2), rating: 11 }, { ...row('bad', 2), lastWatched: 'not-a-date' }, { ...row('bad', 2), liked: 'yes' }, { ...row('bad', 2), tmdbId: -1 }]) {
+    await assert.rejects(actions.importLibrary(backup([row('valid', 1), invalid]), 'skip'));
+    assert.equal(db.prepare('SELECT count(*) AS count FROM Drama').get().count, 0);
+  }
+  await assert.rejects(actions.importLibrary(backup([row('same', 1), row('same', 2)]), 'skip'));
+  await assert.rejects(actions.importLibrary(backup([row('first', 1), row('second', 1)]), 'replace'));
+  await assert.rejects(actions.importLibrary(JSON.stringify({ version: 999, dramas: [] }), 'skip'));
+  db.close();
+});
+test('Failed transaction rolls back writes, including conflicting ID/TMDB identities', async () => {
+  const { actions, db, failWrites } = setup();
+  await actions.importLibrary(backup([row('a', 1), row('b', 2)]), 'skip');
+  const before = db.prepare('SELECT * FROM Drama ORDER BY id').all();
+  await assert.rejects(actions.importLibrary(backup([row('new', 3), row('a', 2)]), 'replace'));
+  assert.deepEqual(db.prepare('SELECT * FROM Drama ORDER BY id').all(), before);
+  failWrites();
+  await assert.rejects(actions.importLibrary(backup([row('new', 3)]), 'skip'));
+  assert.deepEqual(db.prepare('SELECT * FROM Drama ORDER BY id').all(), before);
+  db.close();
+});
+test('Export/import roundtrip retains tracking and removed records; removal is reversible', async () => {
+  const source = setup(); const destination = setup();
+  await source.actions.importLibrary(backup([row('a', 1)]), 'skip');
+  await source.actions.removeDrama('a');
+  assert.ok(source.db.prepare('SELECT removedAt FROM Drama').get().removedAt);
+  await destination.actions.importLibrary(await source.actions.exportLibrary(), 'replace');
+  assert.deepEqual(destination.db.prepare('SELECT * FROM Drama').get(), source.db.prepare('SELECT * FROM Drama').get());
+  await destination.actions.restoreDrama('a');
+  assert.equal(destination.db.prepare('SELECT removedAt FROM Drama').get().removedAt, null);
+  assert.equal(destination.db.prepare('SELECT rating, watchedSeasons FROM Drama').get().rating, 9);
+  source.db.close(); destination.db.close();
+});
+test('Date correction accepts exact calendar dates and rejects overflow without writes', async () => {
+  const { actions, db } = setup(); await actions.importLibrary(backup([row('a', 1)]), 'skip');
+  await actions.setCompletionDate('a', '2026-02-28');
+  assert.equal(db.prepare('SELECT lastWatched FROM Drama').get().lastWatched, '2026-02-28T00:00:00.000Z');
+  await assert.rejects(actions.setCompletionDate('a', '2026-02-30'));
+  assert.equal(db.prepare('SELECT lastWatched FROM Drama').get().lastWatched, '2026-02-28T00:00:00.000Z');
+  await actions.setCompletionDate('a', null);
+  assert.equal(db.prepare('SELECT lastWatched FROM Drama').get().lastWatched, null);
+  db.close();
+});
+test('TMDB correction retains user data, clears old progress, and rejects collisions atomically', async () => {
+  const { actions, db } = setup(); await actions.importLibrary(backup([row('a', 1), row('b', 2)]), 'skip');
+  const suggestion = { tmdbId: 3, title: 'Correct match', originalTitle: null, posterPath: null, releaseYear: 2026, country: 'CN' };
+  await actions.replaceDramaMatch('a', suggestion);
+  assert.deepEqual(db.prepare('SELECT title, tmdbId, rating, liked, status, lastWatched, watchedSeasons, nextEpisodeNumber FROM Drama WHERE id = ?').get('a'), {
+    title: 'Correct match', tmdbId: 3, rating: 9, liked: 1, status: 'COMPLETED', lastWatched: '2026-01-01T00:00:00.000Z', watchedSeasons: null, nextEpisodeNumber: null,
+  });
+  await assert.rejects(actions.replaceDramaMatch('a', { ...suggestion, tmdbId: 2 }));
+  assert.equal(db.prepare('SELECT tmdbId FROM Drama WHERE id = ?').get('a').tmdbId, 3);
+  db.close();
+});
+
+
+test('Season statuses survive backup export/import and malformed statuses are rejected', async () => {
+  const { actions, db } = setup();
+  const seasonStatuses = JSON.stringify({ 1: 'COMPLETED', 2: 'PLAN_TO_WATCH' });
+  await actions.importLibrary(backup([{ ...row('seasons', 88), seasonStatuses }]), 'skip');
+  const exported = JSON.parse(await actions.exportLibrary());
+  assert.equal(exported.dramas[0].seasonStatuses, seasonStatuses);
+  await actions.importLibrary(JSON.stringify(exported), 'replace');
+  assert.equal(db.prepare('SELECT seasonStatuses FROM Drama').get().seasonStatuses, seasonStatuses);
+  await assert.rejects(actions.importLibrary(backup([{ ...row('bad-season', 89), seasonStatuses: '{"2":"INVALID"}' }]), 'skip'));
+  db.close();
+});
+
+
+test('Season status migration preserves existing completed seasons and show tracking', () => {
+  const db = new Database(':memory:');
+  for (const name of readdirSync('prisma/migrations').filter(name => !name.endsWith('.toml') && name !== '20261006000000_add_season_statuses').sort()) db.exec(readFileSync(`prisma/migrations/${name}/migration.sql`, 'utf8'));
+  db.prepare('INSERT INTO Drama (id, title, country, status, watchedSeasons, updatedAt) VALUES (?, ?, ?, ?, ?, ?)').run('legacy', 'Legacy', 'KR', 'COMPLETED', '1,3', new Date().toISOString());
+  const before = db.prepare('SELECT * FROM Drama').get();
+  db.exec(readFileSync('prisma/migrations/20261006000000_add_season_statuses/migration.sql', 'utf8'));
+  assert.deepEqual(db.prepare('SELECT * FROM Drama').get(), { ...before, seasonStatuses: null });
+  db.close();
+});

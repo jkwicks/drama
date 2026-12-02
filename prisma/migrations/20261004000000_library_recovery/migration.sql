@@ -1,0 +1,2 @@
+ALTER TABLE "Drama" ADD COLUMN "removedAt" DATETIME;
+DROP TABLE "TMDBConfig";
