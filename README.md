@@ -1,6 +1,6 @@
 # My Dramas
 
-A personal K-drama and C-drama library with TMDB search, ratings, likes, watch status, season completion, streaming preferences, recommendations and upcoming premieres. Built with Next.js 16, React 19, Base UI, Tailwind CSS 4, Prisma 7 and SQLite.
+A personal K-drama and C-drama library with TMDB search, ratings, likes, watch status, season and episode history, streaming preferences, recommendations and upcoming premieres. Built with Next.js 16, React 19, Base UI, Tailwind CSS 4, Prisma 7 and SQLite.
 
 ## Local setup
 
@@ -41,8 +41,9 @@ The app runs as a launchd service (`com.drama.server`). The service runs `next s
   1. backs up the library;
   2. runs `npm ci`;
   3. runs `prisma migrate deploy`;
-  4. runs `npm run build`;
-  5. restarts the service and waits until it answers.
+  4. converts the old season data into watch history (`npm run db:migrate-history`; only the first deploy of Phase 3 does anything, and it stops the deploy without writing if any title's status or date would change);
+  5. runs `npm run build`;
+  6. restarts the service and waits until it answers.
 
   Pages may error for about a minute while it installs and builds.
 - **Stop, start, check:**
@@ -59,12 +60,12 @@ The plist templates live in `scripts/launchd/`. `install.sh` fills in this folde
 - Add Drama is available on Library, Browse and Upcoming. Show details also offer Add to library or Start watching.
 - Adding never changes a title you already track. Search results you already have show "In library · Completed" (or another status) instead of add buttons. If a title was added elsewhere in the meantime, you see "Already in your library (…)" and nothing is written. Adding a removed title restores it at the end of the queue, keeping its rating, like and completion date.
 - Browse cards show a Watching or Dropped badge instead of add buttons for those titles. "Plan to Watch" on Browse keeps your like.
-- Completion dates are kept from the first time a title is completed: finishing a rewatch, or completing a season, doesn't replace an existing date. Change it with Edit / remove. Cards show "Completed 1 Mar 2026".
+- Every season you watch is recorded as a viewing, and a rewatch is a new viewing, so earlier ones are kept. Cards show the latest completion, e.g. "Completed 1 Mar 2026"; Edit / remove changes that date. Dates carried over from before this history existed, and month/year backfill dates, are marked approximate.
 - Backfill skips titles already in your library ("Already in library: edit its date from the card"). A removed title is restored with the date you enter, or its old date if you leave the date blank.
 - When a change fails, the message says why (for example, a TMDB outage or "Backup row 12: …") and offers Retry.
 - Library has separate country/status filters, counts and title/rating/completion-date sorting. Searches, filters, sort and pagination are stored in the URL for bookmarking and browser navigation.
 - In Plan to Watch with all countries and no search, use the drag handle to reorder. Focus the handle, press Space, move with arrows, then Space to save or Escape to cancel.
-- Edit / remove on a card corrects completion dates or replaces a TMDB match. Replacing a match keeps your rating, likes, status and date, but resets season/airing data for the old show. A match already used by another title is rejected.
+- Edit / remove on a card corrects completion dates or replaces a TMDB match. Replacing a match keeps your rating, likes, status, date and watch history, but resets airing data for the old show. A match already used by another title is rejected.
 - Removal keeps the record and offers Undo. Library tools → Backup & recovery lists removed titles for later restoration.
 - Library tools contains Backfill, Refresh, recommendations and discovery. Refresh reports incremental progress and failed titles; retry only failures. Failed TMDB requests preserve existing data.
 - **Background refresh:** opening the Library also refreshes, after the page has loaded, up to 10 Watching shows whose airing data is over 12 hours old, then up to 20 titles that need catching up (availability for another region, or no cast yet). It runs at most once every 10 minutes. Library tools shows when your Watching shows were last updated. Refresh all titles still does the whole library at once.
@@ -74,7 +75,7 @@ The plist templates live in `scripts/launchd/`. `install.sh` fills in this folde
 
 ## Backup and recovery
 
-Library tools → Backup & recovery exports a versioned JSON file including removed records, metadata and tracking data. Export before importing. Import accepts backups up to 10 MB / 10,000 records, validates all records, and commits atomically. Skip duplicates preserves existing titles; Replace duplicates restores backup fields by library ID or TMDB ID. Contradictory identities or invalid data fail without partial writes. Streaming preferences are included as an optional `settings` field (older backups without it still import; Skip keeps the saved preferences). Discovery dismissals are not included. **Cast credits (`Person`, `DramaCredit`) are not in the backup:** they are TMDB data and are rebuilt by refresh.
+Library tools → Backup & recovery exports a versioned JSON file (version 2) including removed records, metadata and tracking data, with each title's viewings and episodes. Version 1 backups still import: their season choices are converted the same way as the Phase 3 migration. Export before importing. Import accepts backups up to 10 MB / 10,000 records, validates all records, and commits atomically. Skip duplicates preserves existing titles; Replace duplicates restores backup fields by library ID or TMDB ID. Contradictory identities or invalid data fail without partial writes. Streaming preferences are included as an optional `settings` field (older backups without it still import; Skip keeps the saved preferences). Discovery dismissals are not included. **Cast credits (`Person`, `DramaCredit`) are not in the backup:** they are TMDB data and are rebuilt by refresh.
 
 ### Database backups
 
@@ -90,7 +91,7 @@ To restore:
 1. Stop the service: `launchctl bootout gui/$(id -u)/com.drama.server`.
 2. Move the current `dev.db` aside; don't delete it.
 3. `sqlite3 <backup>.db ".backup '/absolute/path/to/dev.db'"`.
-4. Run `npx prisma migrate deploy`.
+4. Run `npx prisma migrate deploy`, then `npm run db:migrate-history` (converts a backup from before Phase 3; does nothing otherwise; needs a backup from today, which step 2's copy isn't, so run `npm run db:backup` first).
 5. Start the service: `scripts/launchd/install.sh server`.
 
 Before applying migrations to an existing library, back up the database. The recovery migration adds `removedAt` and removes the unused `TMDBConfig` table; API configuration now uses `TMDB_API_KEY` only. Drama rows are preserved. Do not use `prisma migrate reset` on your library.
@@ -109,4 +110,4 @@ Schema changes belong in `prisma/migrations`; run `prisma generate` after applyi
 
 TMDB requests have a 10-second timeout per attempt. Network errors, timeouts, 5xx and 429 responses are retried up to 3 attempts with backoff (honouring `Retry-After`), and at most 8 requests run at once. A rejected API key (401) is logged once. To test failure handling, set `TMDB_FAULT_RATE` (0 to 1) to fail that share of per-title availability lookups; leave it unset normally. A failed availability lookup affects only its own Browse card ("Availability unknown") or the Show details streaming section. Catalog/upcoming failures offer retries. Search filters and sorts can apply to the current upstream TMDB page; pagination remains available even when a filtered page is empty. Physical touch gestures still need device verification.
 
-Season tracking: open a show’s details and choose Unplanned, Plan to Watch, Watching, Completed or Dropped for each season. Cards show season summaries; status filters include matching seasons, so S1 completed / S2 planned appears in both Completed and Plan to Watch. Season updates set the current show status (Watching first, then planned, completed, dropped). Clearing the last season leaves the show's status as it was. Existing watched-season checks remain completed; new seasons stay unplanned.
+Season tracking: open a show’s details and choose Unplanned, Plan to Watch, Watching, Completed or Dropped for each season. Each choice is recorded in the show's watch history; choosing Unplanned for a finished season asks before deleting that record. The show's status follows its seasons: Watching if any season is, then Plan to Watch, otherwise the highest season's status (so finishing S1 and dropping S2 shows Dropped). The card's status menu records the same history: for example, Watching starts the next unfinished season, or a rewatch of season 1 once everything is completed. Cards show season badges when a show has several seasons or a season differs from the show's status; status filters include matching seasons, so S1 completed / S2 planned appears in both Completed and Plan to Watch. Rewatch's Watch Again starts a new viewing of season 1. Episode-by-episode tracking is recorded by the server already; its buttons arrive with the redesigned screens (Phase 5).

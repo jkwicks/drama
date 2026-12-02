@@ -24,8 +24,9 @@ The Mac laptop is the host. A launchd agent (`com.drama.server`, template in `sc
 1. back up the library;
 2. `npm ci`;
 3. `prisma migrate deploy`;
-4. build;
-5. restart the service.
+4. `npm run db:migrate-history` (Phase 3; does nothing once the history has been converted);
+5. build;
+6. restart the service.
 
 Access is limited to the home network; there is no authentication.
 
@@ -43,11 +44,13 @@ Backups: `scripts/backup-db.sh` (`npm run db:backup`) uses SQLite's online backu
 
 `src/lib/prisma.ts` constructs Prisma Client using `@prisma/adapter-better-sqlite3` with `fileMustExist: true`, so a wrong path fails instead of creating an empty library. Generated code lives in `src/generated/prisma` (gitignored; `postinstall` runs `prisma generate`); migrations live in `prisma/migrations`. The CLI loads `.env` through `prisma.config.ts`.
 
-The `Drama` model contains a unique optional TMDB ID; titles/country/overview/artwork; genres and cast names; watch status, rating, liked and completion date; ordering; airing signals; region-tagged streaming JSON and sync timestamps; watched-season numbers; the TMDB season list (`tmdbSeasons`, JSON, season 0 excluded, unknown episode counts as null; `src/lib/tmdb-seasons.ts`); alternative titles (`altTitles`, pipe separated) and the raw `originCountry`; creation/update timestamps; and a nullable `removedAt`.
+The `Drama` model contains a unique optional TMDB ID; titles/country/overview/artwork; genres and cast names; watch status, rating, liked and completion date (`status` and `lastWatched`, both cached values derived from the watch history, see below); ordering; airing signals; region-tagged streaming JSON and sync timestamps; the pre-Phase 3 season columns `watchedSeasons` and `seasonStatuses` (no longer read or written; dropped in Phase 6); the TMDB season list (`tmdbSeasons`, JSON, season 0 excluded, unknown episode counts as null; `src/lib/tmdb-seasons.ts`); alternative titles (`altTitles`, pipe separated) and the raw `originCountry`; creation/update timestamps; and a nullable `removedAt`.
 
 `Person` (TMDB person ID, name, photo, `fetchedAt`) and `DramaCredit` (drama, person, character, billing order, episode count) hold each title's top 20 cast from `aggregate_credits`. A title's credits are replaced as a whole, with the Person rows upserted, in the same transaction as the rest of its TMDB write. `Drama.cast` (top 5 names) stays filled until Phase 6.
 
-`Setting` holds app-wide preferences as JSON by key. `streaming` (`src/lib/streaming-preferences.ts`) is `{ region, providerIds }`, defaulting to AU. On the first read with no row, a pre-Phase 2 per-browser cookie is moved into it unless that cookie is set to the US; saving deletes the cookie. Active queries exclude removed records. Removal is reversible. There is no permanent removal flow.
+`Viewing` (one watch-through of one season: status, `isRewatch`, `startedAt`/`finishedAt` as date-only values, `episodeCount`, `datesApproximate`) and `EpisodeWatch` (episode number, `watchedAt` timestamp or null for "caught up, date unknown"; unique per viewing) hold the watch history. A hand-written partial unique index, `Viewing_one_open_per_season`, allows one planned or watching viewing per season. See **Watch history** below.
+
+`Setting` holds app-wide preferences as JSON by key. `streaming` (`src/lib/streaming-preferences.ts`) is `{ region, providerIds }`, defaulting to AU. On the first read with no row, a pre-Phase 2 per-browser cookie is moved into it unless that cookie is set to the US; saving deletes the cookie. `migration.history` records when `scripts/migrate-history.ts` converted the old season columns; it is not exported. Active queries exclude removed records. Removal is reversible. There is no permanent removal flow.
 
 **Server actions return results.** Every action in `src/app/actions.ts` returns `ActionResult<T>` (`src/lib/action-result.ts`): `{ ok: true, data }` or `{ ok: false, error }`. Next.js strips the message from errors thrown by production server actions, so actions never let one escape:
 
@@ -62,11 +65,7 @@ The `Drama` model contains a unique optional TMDB ID; titles/country/overview/ar
 - `bulkCommitBackfill` skips active titles (`skippedIds`). It restores removed ones as Completed with the entered date, or keeps their old date if none is entered.
 - `/api/tmdb/search` adds each result's active library record, so Quick Add and Backfill show "In library" before you tap anything.
 
-**Completion dates.**
-
-- Status and season actions fill in `lastWatched` only when it is empty, as part of the write's `where` clause. A rewatch therefore keeps the first completion date; Edit can still change it.
-- Clearing the last season entry leaves the show's status unchanged.
-- `setDramaStatusAndLiked` changes `liked` only when given one, so Browse's "Plan to Watch" keeps a like.
+**Completion dates.** `lastWatched` is the latest `finishedAt` among Completed viewings (Phase 3; it was the first completion before). Earlier completions stay on their own viewings. Edit's completion date changes the latest Completed viewing. Browse sets a like separately (`setDramaLiked`), only when its button carries one, so "Plan to Watch" keeps a like.
 
 **Date-only values** (completion dates, air dates) are stored as UTC midnight and shown with `timeZone: "UTC"` through `src/lib/date.ts`, in day-month order (`en-AU`):
 
@@ -77,11 +76,11 @@ The `Drama` model contains a unique optional TMDB ID; titles/country/overview/ar
 
 `toISOString()` is never used for "today", because the UTC date is still yesterday during an Australian morning.
 
-Status/rating/likes and season updates use validated server actions and mutation feedback. Season completion uses compare-and-swap retries to prevent lost changes. Plan-to-watch sorting uses a transaction and dnd-kit pointer/keyboard sensors; only its dedicated handle suppresses touch scrolling.
+Status/rating/likes and season updates use validated server actions and mutation feedback. Each watch-history action is one transaction (see **Watch history**). Plan-to-watch sorting uses a transaction and dnd-kit pointer/keyboard sensors; only its dedicated handle suppresses touch scrolling.
 
-Replacing a TMDB match enriches strictly before updating metadata. User status/rating/likes/date survive; old season and airing signals reset. The unique TMDB constraint rejects a collision with another record. Completion dates can be corrected or cleared independently.
+Replacing a TMDB match enriches strictly before updating metadata. User status/rating/likes/date and the watch history survive; old airing signals reset. The unique TMDB constraint rejects a collision with another record. Completion dates can be corrected or cleared independently.
 
-Backup export serializes every record, including removed titles. Import validates its version, field types, enums, bounds, dates and duplicate identities before a transaction. A problem is reported with its row number and title. Duplicates match by ID or TMDB ID and can be skipped or replaced. Transaction failures roll back the batch. The export includes `Setting` rows as an optional `settings` field (validated; unknown keys are rejected). Cast credits are not exported: refresh rebuilds them.
+Backup export (version 2) serializes every record, including removed titles, with each drama's viewings and their episodes nested under it (`src/lib/backup-viewings.ts`); the old season columns are left out, and `status`/`lastWatched` are derived again on import. Version 1 backups import through `convertLegacyProgress`, the same conversion as the migration. Import validates its version, field types, enums, bounds, dates and duplicate identities before a transaction. A problem is reported with its row number and title. Viewings are checked too: valid statuses and season numbers, positive episode numbers unique within a viewing, `finishedAt` not before `startedAt`, and at most one open viewing per season. Duplicates match by ID or TMDB ID and can be skipped or replaced; "Replace" replaces a drama's viewings as a whole. Transaction failures roll back the batch. The export includes the streaming `Setting` row as an optional `settings` field (validated; unknown keys are rejected). Cast credits are not exported: refresh rebuilds them.
 
 The former unused `TMDBConfig` model is removed by the recovery migration. TMDB credentials come only from `TMDB_API_KEY`.
 
@@ -114,8 +113,22 @@ UI primitives use **Base UI (`@base-ui/react`)**, with shadcn-style components, 
 
 ## Verification
 
-Regression checks execute actual modules with isolated TMDB/database dependencies and cover failure preservation, backfill retries, paging, stale requests, validation and concurrent season changes. Recovery tests exercise imports, duplicate policies, rollback, removal and metadata correction. `npm run verify` runs the tests, ESLint, TypeScript, Prisma validation and a production build into `.next-verify`. Using a separate folder means it can't disturb the running service. `scripts/env.test.mjs` covers configuration checks, and `scripts/backup-db.test.mjs` runs the backup script against throwaway databases. Physical mobile touch verification remains manual.
+Regression checks execute actual modules with isolated TMDB/database dependencies and cover failure preservation, backfill retries, paging, stale requests and validation. Watch-history, recovery and migration tests (`progress*.test.mjs`, `library-recovery.test.mjs`, `migrate-history.test.mjs`) run against real SQLite files: `scripts/support/real-db.mjs` applies the migrations once per test process with `prisma migrate deploy`, copies the result for each test, and uses the real Prisma client (Node runs the generated client and `src/lib` modules directly). Modules with `@/` imports still go through the `vm` loader with an explicit dependency map. `migrate-history.test.mjs` also runs the script on a read-only copy of the library named in `.env`, when there is one. `npm run verify` runs the tests, ESLint, TypeScript, Prisma validation and a production build into `.next-verify`. Using a separate folder means it can't disturb the running service. `scripts/env.test.mjs` covers configuration checks, and `scripts/backup-db.test.mjs` runs the backup script against throwaway databases. Physical mobile touch verification remains manual.
 
-Individual watch sessions and episode progress are not currently modeled: season completion and one `lastWatched` date are the implemented tracking features. Queue item 22 was previously marked complete, but that does not describe the current schema.
+## Watch history (Phase 3)
 
-Season statuses are stored as a validated JSON map in Drama.seasonStatuses, with legacy watchedSeasons merged as completed and synchronized on every season update. Compare-and-swap checks both fields; completion updates lastWatched, while planning preserves it. Status filters include individual season statuses; one title can appear in several filters. Backup import/export supports statuses and old backups; TMDB replacement clears them.
+Rules live in `src/lib/progress-rules.ts` (pure, also used by the browser) and `src/lib/progress.ts` (database; every function takes the transaction client). Server actions are in `src/app/actions/progress.ts`; each one is a single transaction that writes and then calls `recomputeDrama`.
+
+1. **One open viewing per season**, checked in the transaction and backed by the partial unique index.
+2. **A season's status** is its most recent viewing's (latest `createdAt`; `createViewing` keeps `createdAt` strictly increasing per drama, so there are no ties). No viewings: unplanned.
+3. **The show's status:** no viewings → Plan to Watch; any season Watching → Watching; else any Plan to Watch → Plan to Watch; else the highest-numbered season decides, so a show dropped after finishing season 1 is Dropped.
+4. **`lastWatched`:** the latest Completed `finishedAt`.
+5. **Episodes:** the next episode is the highest watched plus 1. Marking episode `episodeCount` (from `tmdbSeasons`, kept current while Watching) completes the viewing; an unknown count never does. Undo (`unmarkLatestEpisode`) reopens a viewing that its last episode completed.
+6. **Idempotent marking:** an episode already recorded returns the current state, including a repeat tap within 10 minutes of the tap that completed the viewing. An episode beyond the next one is refused.
+7. **Rewatches:** starting or planning a season that has a Completed viewing creates a new viewing with `isRewatch`.
+
+`setShowStatus` (the card dropdown) works on the current season: the lowest without a Completed viewing (from `tmdbSeasons` plus seasons with viewings), or season 1. Watching starts it, or resumes a planned season. Plan to Watch plans it; seasons in progress go back to planned, keeping their episodes. Completed and Dropped close open viewings; with none open, Completed records every aired season without a completion (approximate dates), and Dropped records one viewing on the current season or the highest season with history, whichever is later. If a closed status still isn't on top, it is recorded on the highest season. Choosing the status the show already has does nothing. The season dropdowns in Show details use `planSeason`, `startViewing`, `completeSeason`, `dropSeason` and `unplanSeason`; clearing a finished season asks, then deletes its latest viewing.
+
+The Library page loads viewings (no episodes) and a `progress` field (`{ seasonNumber, watched, total }`) for Watching titles. Cards show season badges only when they add to the show's status (several seasons, or a season whose status differs). Status filters include each season's status.
+
+`scripts/migrate-history.ts` (`npm run db:migrate-history`, `--dry-run`) converted the old season columns through `convertLegacyProgress`: one viewing per season entry, or one season-1 viewing for a non-planned show; when the entries disagreed with the stored status, `setShowStatus` logic was applied on top; `lastWatched` went to the highest Completed viewing (or the highest Dropped one). It runs in one transaction, compares status counts and every status and date, rolls back on any difference, needs a backup from today for a real run, and records `Setting` `migration.history` so later runs do nothing.
