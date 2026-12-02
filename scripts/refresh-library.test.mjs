@@ -27,6 +27,7 @@ function load(file, dependencies) {
 
 async function scenario(failingEndpoint, status = 'PLAN_TO_WATCH', failDatabase = false) {
   const tmdb = load('src/lib/tmdb.ts', {
+    '@/lib/env': load('src/lib/env.ts', {}),
     axios: { create: () => ({ async get(path) {
       if (path === failingEndpoint) throw new Error('Temporary outage');
       if (path.endsWith('/watch/providers')) return { data: { results: {} } };

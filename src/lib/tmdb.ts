@@ -1,12 +1,9 @@
 import axios from "axios";
 import { getStreamingPreferences } from "@/lib/streaming-preferences";
+import { tmdbApiKey } from "@/lib/env";
 
-
-export const TMDB_API_KEY = process.env.TMDB_API_KEY ?? "";
-
-if (!TMDB_API_KEY && process.env.NODE_ENV !== "test") {
-  console.warn("TMDB_API_KEY is not set. Set it in your .env file.");
-}
+// Throws at import (and at startup, via src/instrumentation.ts) if the key is missing.
+export const TMDB_API_KEY = tmdbApiKey();
 
 export const tmdb = axios.create({
   timeout: 10000,
