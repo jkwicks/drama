@@ -5,7 +5,6 @@ import Image from "next/image"
 import {
   CheckIcon,
   ClapperboardIcon,
-  HistoryIcon,
   Loader2Icon,
 } from "lucide-react"
 
@@ -21,7 +20,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
@@ -472,22 +470,13 @@ function PasteListTab() {
   )
 }
 
-export function BackfillDialog() {
-  const [open, setOpen] = React.useState(false)
-
+/** Add titles you've already watched, by search or a pasted list. Controlled by the Library's "⋯" menu (Phase 4.6). */
+export function BackfillDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
-        render={
-          <Button size="lg" variant="outline" className="gap-1.5">
-            <HistoryIcon data-icon="inline-start" />
-            Backfill History
-          </Button>
-        }
-      />
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] sm:max-w-lg" showCloseButton>
         <DialogHeader>
-          <DialogTitle>Backfill Watched History</DialogTitle>
+          <DialogTitle>Add titles you&rsquo;ve watched</DialogTitle>
         </DialogHeader>
 
         <Tabs defaultValue="search">

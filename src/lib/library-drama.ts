@@ -1,5 +1,6 @@
 import type { Drama } from "@/generated/prisma/client";
 import type { WatchingProgress, ViewingStatus } from "@/lib/progress-rules";
+import type { ServiceBadge } from "@/lib/my-services";
 
 /** A viewing as the Library page sends it to the browser (no episodes). */
 export interface LibraryViewing {
@@ -11,8 +12,14 @@ export interface LibraryViewing {
   episodeCount: number | null;
 }
 
-/** A Library title: the drama, its viewings, and progress when Watching (Phase 3). */
+/** A Library title: the drama, its viewings, progress when Watching (Phase 3), and its services and cast IDs (Phase 4.6). */
 export type LibraryDrama = Drama & {
   viewings: LibraryViewing[];
   progress: WatchingProgress | null;
+  /** Every service its stored availability lists (keys), for the Library's service filter. */
+  serviceKeys: string[];
+  /** Your services that carry it, for the card. */
+  services: ServiceBadge[];
+  /** TMDB person IDs in its stored cast, for "Shows with [actor]". */
+  personIds: number[];
 };
