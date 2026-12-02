@@ -40,7 +40,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false)
   const requests = [];
   const tmdb = load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    '@/lib/tmdb-request': { createTmdbRequester: () => undefined },
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}),
     axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path, config) {
       requests.push([path, config?.params?.append_to_response]);
       if (failure === 'request' && path === '/tv/1') throw new Error('Temporary outage');
@@ -63,7 +63,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false)
   const enums = { WatchStatus: { WATCHING: 'WATCHING' } };
   const sync = load('src/lib/library-sync.ts', {
     '@/lib/prisma': { prisma }, '@/lib/tmdb': tmdb, '@/generated/prisma/enums': enums,
-    '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
+    '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}),
   });
   const actions = load('src/app/actions.ts', {
     'next/headers': { cookies: async () => ({ get: () => undefined }) },
@@ -71,7 +71,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false)
     'next/cache': { revalidatePath: () => { revalidated = true; } },
     '@/lib/queue': {}, '@/lib/prisma': { prisma },
     '@/lib/tmdb': tmdb,
-    '@/lib/library-sync': sync,
+    '@/lib/library-sync': sync, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}),
     '@/lib/date': {},
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': {},
@@ -103,7 +103,7 @@ test('Refresh makes one TMDB request per title, Watching titles included', async
   assert.equal(rows[0].nextEpisodeNumber, 9);
   assert.equal(rows[0].seasonEpisodeCount, 16);
   assert.equal(rows[0].tmdbShowStatus, 'Returning Series');
-  assert.equal(rows[0].nextEpisodeAirDate.toISOString(), '2026-12-10T00:00:00.000Z');
+  assert.equal(rows[0].nextEpisodeAirDate.toISOString(), '2026-12-10T00:00:00.000Z');  assert.deepEqual(JSON.parse(rows[0].tmdbSeasons), [{ n: 1, episodes: 16, airDate: null, name: 'Season 1' }]);
 });
 
 test('Airing data is written only for Watching titles', async () => {

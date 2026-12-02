@@ -31,7 +31,7 @@ function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) 
     'next/cache': { revalidatePath() {} }, 'next/headers': {},
     '@/lib/streaming-preferences': streaming,
     '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama } },
-    '@/lib/library-sync': {}, '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': date,
+    '@/lib/library-sync': {}, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': date,
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasons, '@/generated/prisma/enums': { WatchStatus: status },
     '@/lib/action-result': actionResult,
@@ -87,7 +87,7 @@ test('Search distinguishes empty results from failures and configures HTTP timeo
   let fail = false;
   const api = load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    '@/lib/tmdb-request': { createTmdbRequester: () => undefined },
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}),
     axios: { defaults: {}, getAdapter: () => undefined, create(options) {
       assert.equal(options.timeout, 10000);
       return { get: async () => { if (fail) throw new Error('Outage'); return { data: { results: [] } }; } };

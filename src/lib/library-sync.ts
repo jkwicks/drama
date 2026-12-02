@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { getDramaDetailsByTmdbId } from "@/lib/tmdb";
 import { serializeWatchProviders } from "@/lib/watch-providers";
+import { serializeTmdbSeasons } from "@/lib/tmdb-seasons";
 import { WatchStatus } from "@/generated/prisma/enums";
 import type { Drama } from "@/generated/prisma/client";
 
@@ -41,6 +42,7 @@ export async function syncDramaFromTmdb(drama: SyncableDrama, region: string): P
       cast: enriched.cast,
       watchProviders: serializeWatchProviders(enriched.watchProviders, region),
       watchProvidersSyncedAt: syncedAt,
+      tmdbSeasons: serializeTmdbSeasons(enriched.tmdbSeasons),
       ...(drama.status === WatchStatus.WATCHING && { ...enriched.airing, airingSyncedAt: syncedAt }),
     },
   });

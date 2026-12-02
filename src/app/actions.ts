@@ -12,6 +12,7 @@ import {
 import { syncDramaFromTmdb } from "@/lib/library-sync";
 import { monthYearToDate, todayDateOnly } from "@/lib/date";
 import { serializeWatchProviders } from "@/lib/watch-providers";
+import { serializeTmdbSeasons, validateTmdbSeasons } from "@/lib/tmdb-seasons";
 import { serializeWatchedSeasons, parseSeasonStatuses, validateSeasonStatuses, seasonSummaryStatus, type SeasonStatus, type SeasonStatuses } from "@/lib/watched-seasons";
 import { WatchStatus } from "@/generated/prisma/enums";
 import type { Prisma } from "@/generated/prisma/client";
@@ -70,6 +71,7 @@ function newDramaData(enriched: EnrichedDrama, region: string) {
     cast: enriched.cast,
     watchProviders: serializeWatchProviders(enriched.watchProviders, region),
     watchProvidersSyncedAt: new Date(),
+    tmdbSeasons: serializeTmdbSeasons(enriched.tmdbSeasons),
   };
 }
 
@@ -442,10 +444,11 @@ export async function replaceDramaMatch(id: string, suggestion: DramaSuggestion)
   return runAction("replaceDramaMatch", async () => {
     validId(id); validSuggestion(suggestion);
     const enriched = await enrichFromTmdb(suggestion);
-    const { watchProviders, airing: _airing, ...metadata } = enriched;
+    const { watchProviders, airing: _airing, tmdbSeasons, ...metadata } = enriched;
     void _airing;
     await prisma.drama.update({ where: { id }, data: {
-      ...metadata, watchProviders: serializeWatchProviders(watchProviders, (await getStreamingPreferences()).region),
+      ...metadata, tmdbSeasons: serializeTmdbSeasons(tmdbSeasons),
+      watchProviders: serializeWatchProviders(watchProviders, (await getStreamingPreferences()).region),
       watchProvidersSyncedAt: new Date(), watchedSeasons: null, seasonStatuses: null,
       nextEpisodeAirDate: null, nextEpisodeNumber: null, lastEpisodeAirDate: null,
       seasonEpisodeCount: null, tmdbShowStatus: null, airingSyncedAt: null,
@@ -472,7 +475,7 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
     try { backup = JSON.parse(json); } catch { throw new ActionError("The backup file isn’t valid JSON."); }
     if (!backup || backup.version !== 1 || !Array.isArray(backup.dramas)) throw new ActionError("This isn’t a supported My Dramas backup (version 1).");
     if (backup.dramas.length > 10000) throw new ActionError("The backup has more than 10,000 titles.");
-    const strings = ["title", "originalTitle", "overview", "posterPath", "backdropPath", "genres", "cast", "tmdbShowStatus", "watchProviders", "watchedSeasons", "seasonStatuses"] as const;
+    const strings = ["title", "originalTitle", "overview", "posterPath", "backdropPath", "genres", "cast", "tmdbShowStatus", "watchProviders", "watchedSeasons", "seasonStatuses", "tmdbSeasons", "altTitles", "originCountry"] as const;
     const dates = ["lastWatched", "nextEpisodeAirDate", "lastEpisodeAirDate", "airingSyncedAt", "watchProvidersSyncedAt", "removedAt", "createdAt", "updatedAt"] as const;
     const numbers = ["tmdbId", "releaseYear", "rating", "sortOrder", "nextEpisodeNumber", "seasonEpisodeCount"] as const;
     const seenIds = new Set<string>(); const seenTmdb = new Set<number>();
@@ -501,6 +504,10 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
       if (row.seasonStatuses != null) {
         try { validateSeasonStatuses(parseField("seasonStatuses")); } catch (error) { if (error instanceof ActionError) throw error; fail("invalid season statuses"); }
       }
+      if (row.tmdbSeasons != null) {
+        try { validateTmdbSeasons(parseField("tmdbSeasons")); } catch (error) { if (error instanceof ActionError) throw error; fail("invalid TMDB season list"); }
+      }
+      if (row.originCountry != null && !/^[A-Z]{2}$/.test(row.originCountry as string)) fail("invalid originCountry");
       if (row.watchProviders != null) {
         const parsed = parseField("watchProviders");
         const providers = Array.isArray(parsed) ? parsed : parsed?.providers;

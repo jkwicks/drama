@@ -2,6 +2,7 @@ import axios from "axios";
 import { getStreamingPreferences } from "@/lib/streaming-preferences";
 import { tmdbApiKey } from "@/lib/env";
 import { createTmdbRequester } from "@/lib/tmdb-request";
+import { seasonsFromTmdb, type TmdbSeasonEntry } from "@/lib/tmdb-seasons";
 
 // Throws at import (and at startup, via src/instrumentation.ts) if the key is missing.
 export const TMDB_API_KEY = tmdbApiKey();
@@ -34,6 +35,8 @@ export interface EnrichedDramaData {
   watchProviders: WatchProvider[];
   /** Airing signal from the same response; null on the non-strict fallback. */
   airing: AiringInfo | null;
+  /** Numbered seasons (for Drama.tmdbSeasons); null on the non-strict fallback. */
+  tmdbSeasons: TmdbSeasonEntry[] | null;
 }
 
 interface TmdbSearchResultItem {
@@ -138,6 +141,7 @@ export async function getDramaDetailsByTmdbId(
       cast: null,
       watchProviders: [],
       airing: null,
+      tmdbSeasons: null,
     };
   }
 }
@@ -217,6 +221,7 @@ function enrichFromBundle(
     cast: topCast.length ? topCast.join(", ") : null,
     watchProviders: providersForRegion(bundle["watch/providers"], region),
     airing: airingFromDetails(bundle),
+    tmdbSeasons: seasonsFromTmdb(bundle.seasons),
   };
 }
 
@@ -467,6 +472,7 @@ function bareDrama(title: string, country: "KR" | "CN"): EnrichedDramaData {
     cast: null,
     watchProviders: [],
     airing: null,
+    tmdbSeasons: null,
   };
 }
 

@@ -66,11 +66,13 @@ function setup() {
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/date.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: date, Date });
   const actionResult = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/action-result.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: actionResult, console: { error() {} } });
+  const tmdbSeasons = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/tmdb-seasons.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: tmdbSeasons });
   const dependencies = {
     'next/headers': {}, 'next/cache': { revalidatePath() {} },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU' }) },
     '@/lib/queue': {}, '@/lib/prisma': { prisma },
-    '@/lib/library-sync': {}, '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => { lookups.count++; return { ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }; } },
+    '@/lib/library-sync': {}, '@/lib/tmdb-seasons': tmdbSeasons, '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => { lookups.count++; return { ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }; } },
     '@/lib/date': date, '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasonHelpers, '@/generated/prisma/enums': { WatchStatus: statuses },
     '@/lib/action-result': actionResult,
@@ -324,5 +326,23 @@ test('Browse "Plan to Watch" on a liked, completed title keeps the like', async 
   assert.deepEqual(db.prepare('SELECT status, liked, lastWatched FROM Drama').get(), { status: 'PLAN_TO_WATCH', liked: 1, lastWatched: '2026-01-01T00:00:00.000Z' });
   await actions.setDramaStatusAndLiked('a', 'COMPLETED', false);
   assert.equal(db.prepare('SELECT liked FROM Drama').get().liked, 0, 'an explicit value still applies');
+  db.close();
+});
+
+test('TMDB seasons, alternative titles and origin survive backup export/import; old backups without them still import', async () => {
+  const { actions, db } = setup();
+  const tmdbSeasons = JSON.stringify([{ n: 1, episodes: 16, airDate: '2026-01-03', name: 'Season 1' }, { n: 2, episodes: null, airDate: null, name: 'Season 2' }]);
+  await actions.importLibrary(backup([{ ...row('cached', 90), tmdbSeasons, altTitles: 'Love Story|爱情故事', originCountry: 'TW' }, row('old', 91)]), 'skip');
+  const exported = JSON.parse(await actions.exportLibrary());
+  const cached = exported.dramas.find(drama => drama.id === 'cached');
+  assert.equal(cached.tmdbSeasons, tmdbSeasons);
+  assert.equal(cached.altTitles, 'Love Story|爱情故事');
+  assert.equal(cached.originCountry, 'TW');
+  assert.equal(exported.dramas.find(drama => drama.id === 'old').tmdbSeasons, null);
+  await actions.importLibrary(JSON.stringify(exported), 'replace');
+  assert.equal(db.prepare("SELECT tmdbSeasons FROM Drama WHERE id = 'cached'").get().tmdbSeasons, tmdbSeasons);
+  for (const bad of [{ tmdbSeasons: '[{"n":0,"episodes":1,"airDate":null,"name":"S0"}]' }, { tmdbSeasons: '[{"n":1,"episodes":0,"airDate":null,"name":"S1"}]' }, { tmdbSeasons: '{' }, { originCountry: 'Taiwan' }]) {
+    await assert.rejects(actions.importLibrary(backup([{ ...row('bad', 92), ...bad }]), 'skip'), /Backup row 1/);
+  }
   db.close();
 });

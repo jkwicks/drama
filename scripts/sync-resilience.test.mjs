@@ -56,7 +56,7 @@ test('Catalog: the availability filter keeps titles whose availability is unknow
 function tmdbWith(failing) {
   return load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    '@/lib/tmdb-request': { createTmdbRequester: () => undefined },
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}),
     '@/lib/streaming-preferences': streaming,
     axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path) {
       if (failing.some(pattern => path.endsWith(pattern))) throw new Error('Timeout');
@@ -122,4 +122,31 @@ test('Recommendations: the genre list is cached for a week, then fetched again',
   now.value += 2 * 24 * 60 * 60 * 1000;
   await api.getRecommendations();
   assert.equal(genreCalls.count, 2);
+});
+
+const tmdbSeasons = load('src/lib/tmdb-seasons.ts', {});
+
+test('Season cache: numbered seasons only, in order, with 0 episodes treated as unknown', () => {
+  const seasons = tmdbSeasons.seasonsFromTmdb([
+    { season_number: 2, episode_count: 0, air_date: '', name: 'Season 2' },
+    { season_number: 0, episode_count: 5, air_date: '2025-01-01', name: 'Specials' },
+    { season_number: 1, episode_count: 16, air_date: '2026-01-03', name: '' },
+    { season_number: 3, episode_count: null },
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(seasons)), [
+    { n: 1, episodes: 16, airDate: '2026-01-03', name: 'Season 1' },
+    { n: 2, episodes: null, airDate: null, name: 'Season 2' },
+    { n: 3, episodes: null, airDate: null, name: 'Season 3' },
+  ]);
+  assert.equal(tmdbSeasons.serializeTmdbSeasons(null), null);
+  assert.deepEqual(tmdbSeasons.parseTmdbSeasons(tmdbSeasons.serializeTmdbSeasons(seasons)).length, 3);
+});
+
+test('Season cache: unreadable stored values parse as empty, and the validator rejects bad entries', () => {
+  for (const raw of [null, '', '{', '"x"', '[{"n":1}]']) assert.equal(tmdbSeasons.parseTmdbSeasons(raw).length, 0, String(raw));
+  for (const bad of [
+    [{ n: 1, episodes: 1, airDate: null, name: 'A' }, { n: 1, episodes: 1, airDate: null, name: 'B' }],
+    [{ n: 1, episodes: 1, airDate: '3 Jan', name: 'A' }],
+    [{ n: 1.5, episodes: 1, airDate: null, name: 'A' }],
+  ]) assert.throws(() => tmdbSeasons.validateTmdbSeasons(bad));
 });

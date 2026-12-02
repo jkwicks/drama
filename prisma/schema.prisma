@@ -68,6 +68,17 @@ model Drama {
   watchedSeasons String?
   seasonStatuses String? // JSON map of season numbers to explicitly chosen watch statuses
 
+  // TMDB season list, filled on add, refresh and replace match (Phase 2.4).
+  // JSON [{ n, episodes, airDate, name }], season 0 excluded, episodes null
+  // when unknown. See src/lib/tmdb-seasons.ts.
+  tmdbSeasons    String?
+  // Other titles TMDB knows the show by, deduplicated and pipe separated
+  // (Phase 2.6). Library search matches them.
+  altTitles      String?
+  // TMDB's first origin country as a raw ISO code, e.g. "TW" (Phase 2.6).
+  // `country` groups TW and HK under CN; this keeps them apart.
+  originCountry  String?
+
   removedAt     DateTime?
 
   createdAt     DateTime     @default(now())
