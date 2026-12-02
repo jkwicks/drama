@@ -15,7 +15,7 @@ import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 import { cn } from "@/lib/utils"
 
 import { Button } from "@/components/ui/button"
-import { ShowDetailsDialog } from "@/components/show-details-dialog"
+import Link from "next/link"
 
 const COUNTRY_ACCENT: Record<string, string> = {
   KR: "before:bg-violet-500",
@@ -57,20 +57,11 @@ export function UpcomingCard({ item }: { item: DiscoverItem }) {
         COUNTRY_ACCENT[item.country] ?? COUNTRY_ACCENT.OTHER,
       )}
     >
-      <ShowDetailsDialog
-        tmdbId={item.tmdbId}
-        fallback={{
-          title: item.title,
-          posterPath: item.posterPath,
-          releaseYear: item.releaseYear,
-          country: item.country,
-        }}
-        trigger={
-          <button
-            type="button"
-            className="relative aspect-[2/3] w-full bg-muted"
-            aria-label={`View details for ${item.title}`}
-          >
+      <Link
+        href={`/title/${item.tmdbId}`}
+        className="relative aspect-[2/3] w-full bg-muted block"
+        aria-label={`${item.title}: open title page`}
+      >
             {posterSrc ? (
               <Image
                 src={posterSrc}
@@ -88,9 +79,7 @@ export function UpcomingCard({ item }: { item: DiscoverItem }) {
                 </span>
               </div>
             )}
-          </button>
-        }
-      />
+      </Link>
 
       <div className="flex flex-1 flex-col gap-2 p-3">
         {feedback.message}

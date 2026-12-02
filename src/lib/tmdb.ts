@@ -213,7 +213,7 @@ interface TmdbTvBundle extends TmdbTvDetails {
   "watch/providers"?: TmdbWatchProvidersResponse;
 }
 
-interface TmdbAggregateCastMember {
+export interface TmdbAggregateCastMember {
   id: number;
   name: string;
   profile_path: string | null;

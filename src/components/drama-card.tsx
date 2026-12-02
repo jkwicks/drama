@@ -5,6 +5,7 @@ import * as React from "react"
 import { useMutationFeedback } from "@/components/mutation-feedback"
 import { useOptimistic, useTransition } from "react"
 import Image from "next/image"
+import Link from "next/link"
 import { ArrowUpToLineIcon, ClapperboardIcon, GripVerticalIcon, StarIcon } from "lucide-react"
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core"
 
@@ -36,7 +37,6 @@ import {
 } from "@/components/ui/select"
 import { StarRating } from "@/components/star-rating"
 import { LikedToggle } from "@/components/liked-toggle"
-import { ShowDetailsDialog } from "@/components/show-details-dialog"
 
 const COUNTRY_ACCENT: Record<string, string> = {
   KR: "before:bg-violet-500",
@@ -144,22 +144,7 @@ export function DramaCard({
         )}
 
         {optimistic.tmdbId && (
-          <ShowDetailsDialog
-            tmdbId={optimistic.tmdbId}
-            fallback={{
-              title: optimistic.title,
-              posterPath: optimistic.posterPath,
-              releaseYear: optimistic.releaseYear,
-              country: optimistic.country,
-            }}
-            trigger={
-              <button
-                type="button"
-                className="absolute inset-0"
-                aria-label={`View details for ${optimistic.title}`}
-              />
-            }
-          />
+          <Link href={`/title/${optimistic.tmdbId}`} className="absolute inset-0" aria-label={`${optimistic.title}: open title page`} />
         )}
 
         {optimistic.status === WatchStatus.PLAN_TO_WATCH && (

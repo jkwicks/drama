@@ -55,7 +55,7 @@ export interface PosterCardProps {
   meta?: React.ReactNode
   /** Controls under the text (quick add buttons, the Library's status menu). Kept outside the link. */
   children?: React.ReactNode
-  /** Overlay controls on the artwork (reorder handle). Kept outside the link. */
+  /** Overlay controls on the artwork (reorder handle). Give them `z-[2]` so they sit above the card's link. */
   overlay?: React.ReactNode
   sizes?: string
   className?: string
@@ -65,9 +65,10 @@ export interface PosterCardProps {
 export function PosterCard({ href, title, year, posterPath, country = "OTHER", services = [], status, liked, meta, children, overlay, sizes = "(min-width: 1024px) 200px, (min-width: 640px) 30vw, 45vw", className }: PosterCardProps) {
   return (
     <article className={cn("group/card relative flex min-w-0 flex-col gap-2", className)}>
+      {/* One link covers the poster and text, so the whole card is one large tap target. */}
+      <Link href={href} className="absolute inset-0 z-[1] rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring [&:hover+div]:ring-white/25" aria-label={`${title}${year ? ` (${year})` : ""}`} />
       <div className={cn("relative aspect-[2/3] overflow-hidden rounded-lg bg-surface-1 ring-1 ring-white/8 before:absolute before:inset-x-0 before:top-0 before:z-10 before:h-[3px]", COUNTRY_EDGE[country] ?? COUNTRY_EDGE.OTHER)}>
         <PosterArt posterPath={posterPath} title={title} sizes={sizes} />
-        <Link href={href} className="absolute inset-0 z-[1] rounded-lg outline-none transition-colors duration-(--dur-fast) hover:bg-white/5 focus-visible:ring-3 focus-visible:ring-ring focus-visible:ring-inset" aria-label={`${title}${year ? ` (${year})` : ""}`} />
         {(status || liked) && (
           <span className="pointer-events-none absolute top-2 left-2 z-[2] flex items-center gap-1">
             {status && <StatusBadge status={status} />}
@@ -77,16 +78,14 @@ export function PosterCard({ href, title, year, posterPath, country = "OTHER", s
         {overlay}
       </div>
       <div className="flex min-w-0 flex-col gap-1">
-        <h3 className="line-clamp-2 text-sm leading-tight font-semibold">
-          <Link href={href} tabIndex={-1} className="hover:underline">{title}</Link>
-        </h3>
+        <h3 className="line-clamp-2 text-sm leading-tight font-semibold group-hover/card:underline">{title}</h3>
         <div className="flex min-h-5 items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{year ?? "—"}</span>
           <ProviderLogos providers={services} />
         </div>
         {meta && <div className="text-xs text-muted-foreground">{meta}</div>}
       </div>
-      {children}
+      {children && <div className="relative z-[2]">{children}</div>}
     </article>
   )
 }
