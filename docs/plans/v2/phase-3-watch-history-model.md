@@ -223,7 +223,7 @@ Branch `v2-phase-3`, based on `main` (Phases 0–2). Not merged. `npm run verify
 - **The two Browse calls** (status, then like) are no longer one transaction. If the second fails, the error is shown and Retry repeats both; both are safe to repeat.
 
 **Open items**
-1. **Deploy Phase 2 first, if possible.** "Current season" and "aired seasons" use `tmdbSeasons`, which Phase 2 fills. Deploying Phase 2, then letting the library refresh (or using Refresh all titles), before deploying Phase 3 gives multi-season shows the right current season. Phase 3 also works without it; season 1 is the fallback.
+1. **Deploy Phase 2 first, if possible.** Phase 2 is merged into main (this branch includes it) but not yet deployed: on 2 Dec 2026 the live `dev.db` still had 7 migrations and no `tmdbSeasons` column. "Current season" and "aired seasons" use `tmdbSeasons`, which Phase 2 fills. Running `npm run deploy` from main, then letting the library refresh (or using Refresh all titles), before deploying this branch gives multi-season shows the right current season. Deploying this branch directly also works: it applies the Phase 2 and Phase 3 migrations together and season 1 is the fallback, which is what the copy test above exercised.
 2. **Deploying Phase 3:** `npm run deploy` takes the backup, applies the migration and converts the history. To preview first, run `npm run db:backup` and then `npm run db:migrate-history -- --dry-run`. The dry run rolls back everything it does, but it needs the new tables, so on the live library it only works after `prisma migrate deploy`. On a copy:
    ```sh
    sqlite3 dev.db ".backup /tmp/drama-check.db"
