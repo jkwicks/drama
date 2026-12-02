@@ -32,6 +32,8 @@ export interface EnrichedDramaData {
   genres: string | null;
   cast: string | null;
   watchProviders: WatchProvider[];
+  /** Airing signal from the same response; null on the non-strict fallback. */
+  airing: AiringInfo | null;
 }
 
 interface TmdbSearchResultItem {
@@ -101,45 +103,22 @@ export async function searchTvShows(query: string): Promise<DramaSuggestion[]> {
 }
 
 /**
- * Fetches full TV details + top cast for a known TMDB id, used when adding a
- * drama picked from the Quick Add autocomplete. Never throws: falls back to
- * a bare record (still carrying the id/title/country from the suggestion)
- * so a mid-add TMDB hiccup doesn't block the add. Refresh callers use strict
- * mode to propagate failures instead of overwriting stored data with fallback values.
+ * Fetches everything a library record needs for a known TMDB id in one
+ * request (details, cast, alternative titles and availability; see
+ * fetchTvBundle), used when adding a title picked from search and by
+ * refresh. Without `strict` it never throws: it falls back to a bare record
+ * (still carrying the id/title/country from the suggestion) so a mid-add
+ * TMDB hiccup doesn't block the add. Refresh callers use strict mode to
+ * propagate failures instead of overwriting stored data with fallback values.
  */
 export async function getDramaDetailsByTmdbId(
   suggestion: DramaSuggestion,
-  options: { strict?: boolean } = {},
+  options: { strict?: boolean; region?: string } = {},
 ): Promise<EnrichedDramaData> {
   try {
-    const [{ data: details }, { data: credits }, watchProviders] = await Promise.all([
-      tmdb.get<TmdbTvDetails>(`/tv/${suggestion.tmdbId}`),
-      tmdb.get<TmdbCreditsResponse>(`/tv/${suggestion.tmdbId}/credits`),
-      getWatchProviders(suggestion.tmdbId, options),
-    ]);
-
-    const topCast = [...(credits.cast ?? [])]
-      .sort((a, b) => a.order - b.order)
-      .slice(0, 5)
-      .map((member) => member.name);
-
-    return {
-      tmdbId: suggestion.tmdbId,
-      title: suggestion.title,
-      originalTitle: details.original_name ?? suggestion.originalTitle,
-      country: suggestion.country,
-      overview: details.overview || null,
-      posterPath: details.poster_path ?? suggestion.posterPath,
-      backdropPath: details.backdrop_path,
-      releaseYear: details.first_air_date
-        ? Number(details.first_air_date.slice(0, 4))
-        : suggestion.releaseYear,
-      genres: details.genres?.length
-        ? details.genres.map((g) => g.name).join(", ")
-        : null,
-      cast: topCast.length ? topCast.join(", ") : null,
-      watchProviders,
-    };
+    const bundle = await fetchTvBundle(suggestion.tmdbId);
+    const region = options.region ?? (await getStreamingPreferences()).region;
+    return enrichFromBundle(bundle, suggestion, region);
   } catch (err) {
     if (options.strict) throw err;
     console.warn(
@@ -158,8 +137,87 @@ export async function getDramaDetailsByTmdbId(
       genres: null,
       cast: null,
       watchProviders: [],
+      airing: null,
     };
   }
+}
+
+/** What TMDB's /tv/{id} returns with DETAILS_APPEND. */
+interface TmdbTvBundle extends TmdbTvDetails {
+  id: number;
+  name: string;
+  origin_country?: string[];
+  original_language?: string;
+  aggregate_credits?: { cast?: TmdbAggregateCastMember[] };
+  alternative_titles?: { results?: TmdbAlternativeTitle[] };
+  "watch/providers"?: TmdbWatchProvidersResponse;
+}
+
+interface TmdbAggregateCastMember {
+  id: number;
+  name: string;
+  profile_path: string | null;
+  order: number;
+  total_episode_count?: number | null;
+  roles?: { character?: string | null; episode_count?: number | null }[];
+}
+
+interface TmdbAlternativeTitle {
+  iso_3166_1: string;
+  title: string;
+  type?: string;
+}
+
+// One request instead of four: details, cast across all seasons (with TMDB
+// person IDs), alternative titles and availability.
+const DETAILS_APPEND = "aggregate_credits,alternative_titles,watch/providers";
+
+/**
+ * Fetches /tv/{id} with cast, alternative titles and availability appended.
+ * Always throws on failure. A response missing an appended part counts as a
+ * failure too, so a refresh never clears stored data because of a partial reply.
+ */
+export async function fetchTvBundle(tmdbId: number): Promise<TmdbTvBundle> {
+  const { data } = await tmdb.get<TmdbTvBundle>(`/tv/${tmdbId}`, {
+    params: { append_to_response: DETAILS_APPEND },
+  });
+  if (!data?.aggregate_credits || !data.alternative_titles || !data["watch/providers"]) {
+    throw new Error(`TMDB response for tv/${tmdbId} is missing appended data`);
+  }
+  return data;
+}
+
+function topCastNames(cast: { name: string; order: number }[] | undefined, count: number): string[] {
+  return [...(cast ?? [])]
+    .sort((a, b) => a.order - b.order)
+    .slice(0, count)
+    .map((member) => member.name);
+}
+
+function enrichFromBundle(
+  bundle: TmdbTvBundle,
+  base: Pick<DramaSuggestion, "tmdbId" | "title" | "originalTitle" | "posterPath" | "releaseYear" | "country">,
+  region: string,
+): EnrichedDramaData {
+  const topCast = topCastNames(bundle.aggregate_credits?.cast, 5);
+  return {
+    tmdbId: base.tmdbId,
+    title: base.title,
+    originalTitle: bundle.original_name ?? base.originalTitle,
+    country: base.country,
+    overview: bundle.overview || null,
+    posterPath: bundle.poster_path ?? base.posterPath,
+    backdropPath: bundle.backdrop_path,
+    releaseYear: bundle.first_air_date
+      ? Number(bundle.first_air_date.slice(0, 4))
+      : base.releaseYear,
+    genres: bundle.genres?.length
+      ? bundle.genres.map((g) => g.name).join(", ")
+      : null,
+    cast: topCast.length ? topCast.join(", ") : null,
+    watchProviders: providersForRegion(bundle["watch/providers"], region),
+    airing: airingFromDetails(bundle),
+  };
 }
 
 interface TmdbGenre {
@@ -206,48 +264,26 @@ export interface AiringInfo {
 }
 
 /**
- * Fetches the raw TMDB signal needed to estimate when a currently-airing
- * show will finish — used by the "Refresh my library" action for dramas
- * with status = WATCHING. Never throws, matching the rest of this file.
+ * The raw TMDB signal used to estimate when a currently-airing show will
+ * finish, taken from a /tv/{id} response.
  */
-export async function getDramaAiringInfo(
-  tmdbId: number,
-): Promise<AiringInfo | null> {
-  try {
-    const { data } = await tmdb.get<TmdbTvDetails>(`/tv/${tmdbId}`);
+export function airingFromDetails(data: TmdbTvDetails): AiringInfo {
+  const seasonNum =
+    data.next_episode_to_air?.season_number ??
+    data.last_episode_to_air?.season_number;
+  const season = data.seasons?.find((s) => s.season_number === seasonNum);
 
-    const seasonNum =
-      data.next_episode_to_air?.season_number ??
-      data.last_episode_to_air?.season_number;
-    const season = data.seasons?.find((s) => s.season_number === seasonNum);
-
-    return {
-      nextEpisodeAirDate: data.next_episode_to_air?.air_date
-        ? new Date(data.next_episode_to_air.air_date)
-        : null,
-      nextEpisodeNumber: data.next_episode_to_air?.episode_number ?? null,
-      lastEpisodeAirDate: data.last_episode_to_air?.air_date
-        ? new Date(data.last_episode_to_air.air_date)
-        : null,
-      seasonEpisodeCount: season?.episode_count ?? data.number_of_episodes ?? null,
-      tmdbShowStatus: data.status ?? null,
-    };
-  } catch (err) {
-    console.warn(
-      `TMDB airing info fetch failed for tv/${tmdbId}:`,
-      err instanceof Error ? err.message : err,
-    );
-    return null;
-  }
-}
-
-interface TmdbCastMember {
-  name: string;
-  order: number;
-}
-
-interface TmdbCreditsResponse {
-  cast: TmdbCastMember[];
+  return {
+    nextEpisodeAirDate: data.next_episode_to_air?.air_date
+      ? new Date(data.next_episode_to_air.air_date)
+      : null,
+    nextEpisodeNumber: data.next_episode_to_air?.episode_number ?? null,
+    lastEpisodeAirDate: data.last_episode_to_air?.air_date
+      ? new Date(data.last_episode_to_air.air_date)
+      : null,
+    seasonEpisodeCount: season?.episode_count ?? data.number_of_episodes ?? null,
+    tmdbShowStatus: data.status ?? null,
+  };
 }
 
 export interface WatchProvider {
@@ -275,6 +311,29 @@ interface TmdbWatchProvidersResponse {
   >;
 }
 
+/** Subscription, free and ad-supported services for one region, deduplicated. */
+function providersForRegion(data: TmdbWatchProvidersResponse | undefined, watchRegion: string): WatchProvider[] {
+  const region = data?.results?.[watchRegion];
+  const entries = [
+    ...(region?.flatrate ?? []),
+    ...(region?.free ?? []),
+    ...(region?.ads ?? []),
+  ];
+
+  const seen = new Set<number>();
+  const providers: WatchProvider[] = [];
+  for (const entry of entries) {
+    if (seen.has(entry.provider_id)) continue;
+    seen.add(entry.provider_id);
+    providers.push({
+      id: entry.provider_id,
+      name: entry.provider_name,
+      logoPath: entry.logo_path,
+    });
+  }
+  return providers;
+}
+
 /**
  * Fetches where a show can be streamed (subscription/free/ad-supported —
  * not purchase/rental) for the selected region. Never throws, matching the rest of
@@ -291,25 +350,7 @@ export async function getWatchProviders(
       `/tv/${tmdbId}/watch/providers`,
     );
     const watchRegion = options.region ?? (await getStreamingPreferences()).region;
-    const region = data.results?.[watchRegion];
-    const entries = [
-      ...(region?.flatrate ?? []),
-      ...(region?.free ?? []),
-      ...(region?.ads ?? []),
-    ];
-
-    const seen = new Set<number>();
-    const providers: WatchProvider[] = [];
-    for (const entry of entries) {
-      if (seen.has(entry.provider_id)) continue;
-      seen.add(entry.provider_id);
-      providers.push({
-        id: entry.provider_id,
-        name: entry.provider_name,
-        logoPath: entry.logo_path,
-      });
-    }
-    return providers;
+    return providersForRegion(data, watchRegion);
   } catch (err) {
     if (options.strict) throw err;
     console.warn(
@@ -357,9 +398,11 @@ export interface ShowDetails {
  */
 export async function getShowDetails(tmdbId: number): Promise<ShowDetails | null> {
   try {
-    const [{ data: details }, { data: credits }, watchProviders] = await Promise.all([
-      tmdb.get<TmdbTvDetails & { name: string; original_name?: string }>(`/tv/${tmdbId}`),
-      tmdb.get<TmdbCreditsResponse>(`/tv/${tmdbId}/credits`),
+    // Availability is a separate request so its failure can be shown on its own.
+    const [{ data: details }, watchProviders] = await Promise.all([
+      tmdb.get<TmdbTvDetails & { name: string; original_name?: string; aggregate_credits?: { cast?: TmdbAggregateCastMember[] } }>(
+        `/tv/${tmdbId}`, { params: { append_to_response: "aggregate_credits" } },
+      ),
       getWatchProviders(tmdbId, { strict: true }).catch((err) => {
         console.warn(
           `TMDB watch-providers fetch failed for tv/${tmdbId}:`,
@@ -369,10 +412,7 @@ export async function getShowDetails(tmdbId: number): Promise<ShowDetails | null
       }),
     ]);
 
-    const topCast = [...(credits.cast ?? [])]
-      .sort((a, b) => a.order - b.order)
-      .slice(0, 8)
-      .map((member) => member.name);
+    const topCast = topCastNames(details.aggregate_credits?.cast, 8);
 
     const seasons = (details.seasons ?? [])
       .filter((s) => s.season_number > 0)
@@ -426,6 +466,7 @@ function bareDrama(title: string, country: "KR" | "CN"): EnrichedDramaData {
     genres: null,
     cast: null,
     watchProviders: [],
+    airing: null,
   };
 }
 
@@ -450,34 +491,12 @@ export async function searchAndEnrichDrama(
       return bareDrama(title, country);
     }
 
-    const [{ data: details }, { data: credits }, watchProviders] = await Promise.all([
-      tmdb.get<TmdbTvDetails>(`/tv/${topMatch.id}`),
-      tmdb.get<TmdbCreditsResponse>(`/tv/${topMatch.id}/credits`),
-      getWatchProviders(topMatch.id),
-    ]);
-
-    const topCast = [...(credits.cast ?? [])]
-      .sort((a, b) => a.order - b.order)
-      .slice(0, 5)
-      .map((member) => member.name);
-
-    return {
-      tmdbId: topMatch.id,
-      title,
-      originalTitle: details.original_name ?? null,
-      country,
-      overview: details.overview || null,
-      posterPath: details.poster_path,
-      backdropPath: details.backdrop_path,
-      releaseYear: details.first_air_date
-        ? Number(details.first_air_date.slice(0, 4))
-        : null,
-      genres: details.genres?.length
-        ? details.genres.map((g) => g.name).join(", ")
-        : null,
-      cast: topCast.length ? topCast.join(", ") : null,
-      watchProviders,
-    };
+    const bundle = await fetchTvBundle(topMatch.id);
+    return enrichFromBundle(
+      bundle,
+      { tmdbId: topMatch.id, title, originalTitle: null, posterPath: topMatch.poster_path, releaseYear: null, country },
+      (await getStreamingPreferences()).region,
+    );
   } catch (err) {
     console.warn(
       `TMDB enrichment failed for "${title}", storing bare record:`,

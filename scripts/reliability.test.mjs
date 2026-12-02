@@ -31,7 +31,7 @@ function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) 
     'next/cache': { revalidatePath() {} }, 'next/headers': {},
     '@/lib/streaming-preferences': streaming,
     '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama } },
-    '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': date,
+    '@/lib/library-sync': {}, '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': date,
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasons, '@/generated/prisma/enums': { WatchStatus: status },
     '@/lib/action-result': actionResult,

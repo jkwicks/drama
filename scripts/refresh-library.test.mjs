@@ -25,48 +25,67 @@ function load(file, dependencies) {
   return exports;
 }
 
-async function scenario(failingEndpoint, status = 'PLAN_TO_WATCH', failDatabase = false) {
+const bundle = (overrides = {}) => ({
+  name: 'Show', overview: 'New overview', poster_path: '/new.jpg', backdrop_path: '/new-bg.jpg', genres: [{ name: 'Drama' }],
+  seasons: [{ season_number: 1, episode_count: 16 }], status: 'Returning Series',
+  next_episode_to_air: { air_date: '2026-12-10', episode_number: 9, season_number: 1 },
+  last_episode_to_air: { air_date: '2026-12-03', episode_number: 8, season_number: 1 },
+  aggregate_credits: { cast: [{ id: 7, name: 'Second actor', order: 1, profile_path: null }, { id: 6, name: 'New actor', order: 0, profile_path: null }] },
+  alternative_titles: { results: [] },
+  'watch/providers': { results: {} },
+  ...overrides,
+});
+
+async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false) {
+  const requests = [];
   const tmdb = load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
     '@/lib/tmdb-request': { createTmdbRequester: () => undefined },
-    axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path) {
-      if (path === failingEndpoint) throw new Error('Temporary outage');
-      if (path.endsWith('/watch/providers')) return { data: { results: {} } };
-      if (path.endsWith('/credits')) return { data: { cast: [{ name: 'New actor', order: 0 }] } };
-      return { data: { overview: 'New overview', poster_path: '/new.jpg', backdrop_path: '/new-bg.jpg', genres: [{ name: 'Drama' }], seasons: [], status: 'Ended' } };
+    axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path, config) {
+      requests.push([path, config?.params?.append_to_response]);
+      if (failure === 'request' && path === '/tv/1') throw new Error('Temporary outage');
+      if (failure === 'partial' && path === '/tv/1') return { data: bundle({ 'watch/providers': undefined }) };
+      return { data: bundle() };
     } }) },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
-      });
+  });
   const old = { overview: 'Old overview', cast: 'Old actor', genres: 'Old genre', backdropPath: '/old-bg.jpg', watchProviders: '[{"id":8}]', watchProvidersSyncedAt: new Date('2020-01-01'), airingSyncedAt: new Date('2020-01-01') };
   const rows = [1, 2].map(id => ({ ...old, id: String(id), tmdbId: id, title: `Show ${id}`, country: 'KR', status }));
   const before = rows.map(row => ({ ...row }));
   let revalidated = false;
+  const prisma = { drama: {
+    findMany: async () => rows,
+    update: async ({ where, data }) => {
+      if (failDatabase && where.id === '1') throw new Error('Write failed');
+      Object.assign(rows.find(row => row.id === where.id), data);
+    },
+  } };
+  const enums = { WatchStatus: { WATCHING: 'WATCHING' } };
+  const sync = load('src/lib/library-sync.ts', {
+    '@/lib/prisma': { prisma }, '@/lib/tmdb': tmdb, '@/generated/prisma/enums': enums,
+    '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
+  });
   const actions = load('src/app/actions.ts', {
     'next/headers': { cookies: async () => ({ get: () => undefined }) },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
     'next/cache': { revalidatePath: () => { revalidated = true; } },
-    '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: {
-      findMany: async () => rows,
-      update: async ({ where, data }) => {
-        if (failDatabase && where.id === '1') throw new Error('Write failed');
-        Object.assign(rows.find(row => row.id === where.id), data);
-      },
-    } } },
+    '@/lib/queue': {}, '@/lib/prisma': { prisma },
     '@/lib/tmdb': tmdb,
+    '@/lib/library-sync': sync,
     '@/lib/date': {},
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': {},
-    '@/generated/prisma/enums': { WatchStatus: { WATCHING: 'WATCHING' } },
+    '@/generated/prisma/enums': enums,
     '@/lib/action-result': load('src/lib/action-result.ts', {}),
   });
   const { data: result } = await actions.refreshLibrary();
   assert.equal(revalidated, true);
-  return { rows, before, result, tmdb };
+  return { rows, before, result, tmdb, requests };
 }
 
-for (const endpoint of ['/tv/1', '/tv/1/credits', '/tv/1/watch/providers']) {
-  test(`Preserves existing data on ${endpoint} failure and continues the batch`, async () => {
-    const { rows, before, result } = await scenario(endpoint);
+for (const failure of ['request', 'partial']) {
+  test(`Preserves existing data on a ${failure} TMDB failure and continues the batch`, async () => {
+    const { rows, before, result } = await scenario(failure);
     assert.deepEqual(rows[0], before[0]);
     assert.equal(rows[1].overview, 'New overview');
     assert.equal(rows[1].watchProviders, '[]');
@@ -75,11 +94,29 @@ for (const endpoint of ['/tv/1', '/tv/1/credits', '/tv/1/watch/providers']) {
   });
 }
 
+test('Refresh makes one TMDB request per title, Watching titles included', async () => {
+  const { requests, rows } = await scenario(null, 'WATCHING');
+  assert.deepEqual(requests, [
+    ['/tv/1', 'aggregate_credits,alternative_titles,watch/providers'],
+    ['/tv/2', 'aggregate_credits,alternative_titles,watch/providers'],
+  ]);
+  assert.equal(rows[0].nextEpisodeNumber, 9);
+  assert.equal(rows[0].seasonEpisodeCount, 16);
+  assert.equal(rows[0].tmdbShowStatus, 'Returning Series');
+  assert.equal(rows[0].nextEpisodeAirDate.toISOString(), '2026-12-10T00:00:00.000Z');
+});
+
+test('Airing data is written only for Watching titles', async () => {
+  const { rows, before } = await scenario(null, 'PLAN_TO_WATCH');
+  assert.equal(rows[0].nextEpisodeNumber, undefined);
+  assert.equal(rows[0].airingSyncedAt, before[0].airingSyncedAt);
+});
+
 test('Successful empty availability clears old providers', async () => {
   const { rows, result } = await scenario(null, 'WATCHING');
   assert.deepEqual(JSON.parse(JSON.stringify(result)), { updated: 2, failed: 0, total: 2, failures: [] });
   assert.equal(rows[0].watchProviders, '[]');
-  assert.equal(rows[0].cast, 'New actor');
+  assert.equal(rows[0].cast, 'New actor, Second actor');
   assert.equal(rows[0].airingSyncedAt, rows[0].watchProvidersSyncedAt);
 });
 
@@ -90,7 +127,7 @@ test('A failed database update is counted and later records still refresh', asyn
 });
 
 test('Adding a show retains the non-strict fallback behavior', async () => {
-  const { tmdb } = await scenario('/tv/1');
+  const { tmdb } = await scenario('request');
   const data = await tmdb.getDramaDetailsByTmdbId({ tmdbId: 1, title: 'Show 1', country: 'KR', originalTitle: null, posterPath: null, releaseYear: null });
   assert.equal(data.title, 'Show 1');
   assert.equal(data.overview, null);

@@ -58,9 +58,9 @@ Work through this list at each review, then add a row to the [review log](#7-rev
 | Endpoint | Used for | Status |
 |---|---|---|
 | `/search/tv` | Add, Search, Backfill, Replace match | In use |
-| `/tv/{id}` | Details, enrichment, airing data | In use |
-| `/tv/{id}/credits` | Cast names | In use; replaced by `aggregate_credits` in Phase 2.8 |
-| `/tv/{id}/watch/providers` | Streaming availability (JustWatch data) | In use |
+| `/tv/{id}` with `append_to_response=aggregate_credits,alternative_titles,watch/providers` | Add, refresh and replace match: details, airing data, cast, alternative titles and availability in **one request per title** (Phase 2.3) | In use |
+| `/tv/{id}/credits` | Cast names of recommendation candidates (titles not in the library) | In use by recommendations only. Library titles and Show details use `aggregate_credits` since Phase 2.3. |
+| `/tv/{id}/watch/providers` | Streaming availability (JustWatch data) for Browse cards and Show details; library titles get it appended to `/tv/{id}` | In use |
 | `/discover/tv` | Browse, Upcoming, recommendations; home rails (Phase 4) | In use |
 | `/genre/tv/list` | Recommender | In use |
 | `/watch/providers/regions`, `/watch/providers/tv` | Streaming settings | In use |

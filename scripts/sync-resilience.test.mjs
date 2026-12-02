@@ -61,8 +61,8 @@ function tmdbWith(failing) {
     axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path) {
       if (failing.some(pattern => path.endsWith(pattern))) throw new Error('Timeout');
       if (path.endsWith('/watch/providers')) return { data: { results: { AU: { flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: null }] } } } };
-      if (path.endsWith('/credits')) return { data: { cast: [{ name: 'Actor', order: 0 }] } };
-      return { data: { name: 'Show', overview: 'Synopsis', genres: [], seasons: [{ season_number: 1, episode_count: 16 }], status: 'Ended' } };
+      return { data: { name: 'Show', overview: 'Synopsis', genres: [], seasons: [{ season_number: 1, episode_count: 16 }], status: 'Ended',
+        aggregate_credits: { cast: [{ id: 1, name: 'Actor', order: 0 }] } } };
     } }) },
   });
 }

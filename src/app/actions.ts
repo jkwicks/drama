@@ -6,10 +6,10 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { moveToTopOfQueue } from "@/lib/queue";
 import {
-  getDramaAiringInfo,
   getDramaDetailsByTmdbId,
   type DramaSuggestion,
 } from "@/lib/tmdb";
+import { syncDramaFromTmdb } from "@/lib/library-sync";
 import { monthYearToDate, todayDateOnly } from "@/lib/date";
 import { serializeWatchProviders } from "@/lib/watch-providers";
 import { serializeWatchedSeasons, parseSeasonStatuses, validateSeasonStatuses, seasonSummaryStatus, type SeasonStatus, type SeasonStatuses } from "@/lib/watched-seasons";
@@ -56,6 +56,7 @@ type EnrichedDrama = Awaited<ReturnType<typeof getDramaDetailsByTmdbId>>;
 
 /** Metadata columns for a new library record. */
 function newDramaData(enriched: EnrichedDrama, region: string) {
+  // Airing data is stored only for Watching titles, by refresh.
   return {
     tmdbId: enriched.tmdbId,
     title: enriched.title,
@@ -361,11 +362,11 @@ export async function bulkCommitBackfill(
 /**
  * Re-enriches every drama that has a tmdbId (poster/cast/genres/overview/
  * streaming providers), and for anything currently WATCHING also refreshes
- * the raw airing signal used to estimate a completion date. This is the only
- * mechanism that reconfirms streaming availability — TMDB gives no push
- * signal when a show leaves a service, so watchProvidersSyncedAt only
- * advances after a successful lookup. Failed refreshes preserve the entire
- * existing record and are counted separately.
+ * the raw airing signal used to estimate a completion date — all from one
+ * TMDB request per title (see syncDramaFromTmdb). TMDB gives no push signal
+ * when a show leaves a service, so watchProvidersSyncedAt only advances after
+ * a successful lookup. Failed refreshes preserve the entire existing record
+ * and are counted separately.
  */
 export async function refreshLibrary(ids?: string[]): Promise<ActionResult<{
   updated: number;
@@ -379,44 +380,13 @@ export async function refreshLibrary(ids?: string[]): Promise<ActionResult<{
       where: { tmdbId: { not: null }, removedAt: null, ...(ids && { id: { in: ids } }) },
     });
 
+    const region = (await getStreamingPreferences()).region;
     const failures: { id: string; title: string }[] = [];
     let updated = 0;
     let failed = 0;
     for (const drama of dramas) {
       try {
-        const enriched = await getDramaDetailsByTmdbId({
-          tmdbId: drama.tmdbId!,
-          title: drama.title,
-          originalTitle: drama.originalTitle,
-          posterPath: drama.posterPath,
-          releaseYear: drama.releaseYear,
-          country: drama.country,
-        }, { strict: true });
-
-        const airing =
-          drama.status === WatchStatus.WATCHING
-            ? await getDramaAiringInfo(drama.tmdbId!)
-            : null;
-        if (drama.status === WatchStatus.WATCHING && !airing) {
-          throw new Error("Airing lookup failed");
-        }
-
-        // Commit only after all required lookups succeed. Empty provider lists
-        // from successful requests still clear services that no longer carry a show.
-        const syncedAt = new Date();
-        await prisma.drama.update({
-          where: { id: drama.id },
-          data: {
-            overview: enriched.overview,
-            posterPath: enriched.posterPath,
-            backdropPath: enriched.backdropPath,
-            genres: enriched.genres,
-            cast: enriched.cast,
-            watchProviders: serializeWatchProviders(enriched.watchProviders, (await getStreamingPreferences()).region),
-            watchProvidersSyncedAt: syncedAt,
-            ...(airing && { ...airing, airingSyncedAt: syncedAt }),
-          },
-        });
+        await syncDramaFromTmdb(drama, region);
         updated++;
       } catch (err) {
         console.warn(
@@ -472,7 +442,8 @@ export async function replaceDramaMatch(id: string, suggestion: DramaSuggestion)
   return runAction("replaceDramaMatch", async () => {
     validId(id); validSuggestion(suggestion);
     const enriched = await enrichFromTmdb(suggestion);
-    const { watchProviders, ...metadata } = enriched;
+    const { watchProviders, airing: _airing, ...metadata } = enriched;
+    void _airing;
     await prisma.drama.update({ where: { id }, data: {
       ...metadata, watchProviders: serializeWatchProviders(watchProviders, (await getStreamingPreferences()).region),
       watchProvidersSyncedAt: new Date(), watchedSeasons: null, seasonStatuses: null,
