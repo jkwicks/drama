@@ -99,7 +99,7 @@ test('Search distinguishes empty results from failures and configures HTTP timeo
   assert.equal((await api.searchTvShows(' ')).length, 0);
 });
 
-test('Provider cache excludes failed responses and separates regions', async () => {
+test('A failed provider lookup affects one card, is not cached, and regions are separate', async () => {
   let fail = true;
   const lookups = [];
   const api = load('src/lib/catalog.ts', {
@@ -115,7 +115,9 @@ test('Provider cache excludes failed responses and separates regions', async () 
       },
     },
   });
-  await assert.rejects(() => api.getCatalogPage({}));
+  const failed = (await api.getCatalogPage({})).items[0];
+  assert.equal(failed.providers, null); // shown as "Availability unknown", not "Not on your services"
+  assert.equal(failed.services.length, 0);
   fail = false;
   assert.equal((await api.getCatalogPage({})).items[0].services.length, 1);
   await api.getCatalogPage({});

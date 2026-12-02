@@ -36,7 +36,8 @@ export interface CatalogItem {
   releaseYear: number | null;
   voteAverage: number;
   country: "KR" | "CN" | "OTHER";
-  providers: WatchProvider[];
+  /** Null when the availability lookup failed: shown as "Availability unknown". */
+  providers: WatchProvider[] | null;
   services: StreamingService[];
   // Current library record for this title, if the user is already tracking
   // it — lets the browse card reflect (and toggle) its real state instead of
@@ -80,7 +81,7 @@ async function getCachedWatchProviders(tmdbId: number, region: string): Promise<
 
 function toCatalogItem(
   item: TmdbCatalogItem,
-  providers: WatchProvider[],
+  providers: WatchProvider[] | null,
   library: CatalogItem["library"],
   selectedIds: number[],
 ): CatalogItem {
@@ -94,7 +95,7 @@ function toCatalogItem(
     voteAverage: item.vote_average,
     country: inferCountry(item),
     providers,
-    services: matchedServices(providers, selectedIds),
+    services: providers ? matchedServices(providers, selectedIds) : [],
     library,
   };
 }
@@ -106,7 +107,9 @@ function toCatalogItem(
  * "mine"/"missing" are exact across the whole catalog — except in search
  * mode, where TMDB has no equivalent param and the filter is applied only to
  * the titles already on that page of search results (best-effort, not an
- * exact count). Service failures propagate to the API retry state.
+ * exact count). A failed search or discover request propagates to the API
+ * retry state; a failed availability lookup affects only its own card
+ * (`providers: null`), and is not cached.
  */
 export async function getCatalogPage(opts: {
   query?: string;
@@ -195,22 +198,32 @@ export async function getCatalogPage(opts: {
       tracked.map((d) => [d.tmdbId as number, { id: d.id, status: d.status, liked: d.liked }]),
     );
 
-    let items = await Promise.all(
-      results.map(async (item) =>
-        toCatalogItem(
-          item,
-          await getCachedWatchProviders(item.id, preferences.region),
-          trackedByTmdbId.get(item.id) ?? null,
-          preferences.providerIds,
-        ),
-      ),
+    const lookups = await Promise.allSettled(
+      results.map((item) => getCachedWatchProviders(item.id, preferences.region)),
     );
+    let items = results.map((item, index) => {
+      const lookup = lookups[index];
+      if (lookup.status === "rejected") {
+        console.warn(
+          `TMDB watch-providers lookup failed for tv/${item.id}:`,
+          lookup.reason instanceof Error ? lookup.reason.message : lookup.reason,
+        );
+      }
+      return toCatalogItem(
+        item,
+        lookup.status === "fulfilled" ? lookup.value : null,
+        trackedByTmdbId.get(item.id) ?? null,
+        preferences.providerIds,
+      );
+    });
 
     // Search mode has no server-side availability filter — apply it to this
-    // page's results only (see doc comment above).
+    // page's results only (see doc comment above). Titles whose availability
+    // is unknown are kept rather than wrongly excluded.
     if ((query || !providerIds.length) && availability !== "all") {
       items = items.filter((item) =>
-        availability === "mine" ? item.services.length > 0 : item.services.length === 0,
+        item.providers === null ||
+        (availability === "mine" ? item.services.length > 0 : item.services.length === 0),
       );
     }
 

@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+// Phase 2: TMDB failures stay local to one item.
+function load(file, dependencies, globals = {}) {
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync(file, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  }).outputText, {
+    exports, require(name) {
+      if (!(name in dependencies)) throw new Error(`Unexpected dependency: ${name}`);
+      return dependencies[name];
+    }, process: { env: { NODE_ENV: 'test' } }, console: { warn() {}, error() {} }, Date,
+    setTimeout, clearTimeout, ...globals,
+  }, { filename: file });
+  return exports;
+}
+
+const services = load('src/lib/services.ts', {});
+const streaming = { getStreamingPreferences: async () => ({ region: 'AU', providerIds: [8] }) };
+
+function catalogWith(failingIds) {
+  return load('src/lib/catalog.ts', {
+    '@/lib/streaming-preferences': streaming, '@/lib/services': services, '@/generated/prisma/enums': {},
+    '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
+    '@/lib/tmdb': {
+      tmdb: { get: async () => ({ data: { total_pages: 1, results: [1, 2, 3].map(id => ({ id, name: `Show ${id}`, vote_average: 5, origin_country: ['KR'] })) } }) },
+      inferCountry: () => 'KR',
+      getWatchProviders: async (id) => {
+        if (failingIds.includes(id)) throw new Error('Timeout');
+        return id === 1 ? [{ id: 8, name: 'Netflix', logoPath: null }] : [];
+      },
+    },
+  });
+}
+
+test('Catalog: one failed provider lookup leaves the rest of the page intact', async () => {
+  const page = await catalogWith([2]).getCatalogPage({});
+  assert.deepEqual(page.items.map(item => item.providers === null), [false, true, false]);
+  assert.equal(page.items[0].services.length, 1);
+  assert.equal(page.items[2].services.length, 0);
+});
+
+test('Catalog: the availability filter keeps titles whose availability is unknown', async () => {
+  for (const availability of ['mine', 'missing']) {
+    const page = await catalogWith([2]).getCatalogPage({ query: 'Show', availability });
+    const ids = page.items.map(item => item.tmdbId);
+    assert.ok(ids.includes(2), `${availability} keeps the unknown title`);
+    assert.deepEqual(ids, availability === 'mine' ? [1, 2] : [2, 3]);
+  }
+});
+
+function tmdbWith(failing) {
+  return load('src/lib/tmdb.ts', {
+    '@/lib/env': load('src/lib/env.ts', {}),
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined },
+    '@/lib/streaming-preferences': streaming,
+    axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path) {
+      if (failing.some(pattern => path.endsWith(pattern))) throw new Error('Timeout');
+      if (path.endsWith('/watch/providers')) return { data: { results: { AU: { flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: null }] } } } };
+      if (path.endsWith('/credits')) return { data: { cast: [{ name: 'Actor', order: 0 }] } };
+      return { data: { name: 'Show', overview: 'Synopsis', genres: [], seasons: [{ season_number: 1, episode_count: 16 }], status: 'Ended' } };
+    } }) },
+  });
+}
+
+test('Show details: a failed providers call keeps the synopsis, cast and seasons', async () => {
+  const details = await tmdbWith(['/watch/providers']).getShowDetails(1);
+  assert.equal(details.overview, 'Synopsis');
+  assert.deepEqual(Array.from(details.cast), ['Actor']);
+  assert.equal(details.seasons.length, 1);
+  assert.equal(details.watchProviders, null);
+  assert.equal(details.providersError, true);
+  const ok = await tmdbWith([]).getShowDetails(1);
+  assert.equal(ok.providersError, false);
+  assert.equal(ok.watchProviders.length, 1);
+});
+
+test('Show details: a failed details request still fails the dialog', async () => {
+  await assert.rejects(() => tmdbWith(['/tv/1']).getShowDetails(1));
+});
+
+function recommender({ failCredits = [], now = { value: Date.parse('2026-12-02T00:00:00Z') }, genreCalls = { count: 0 } } = {}) {
+  class FakeDate extends Date { static now() { return now.value; } }
+  return load('src/lib/recommender.ts', {
+    '@/lib/prisma': { prisma: { drama: { findMany: async () => [
+      { title: 'Liked', status: 'COMPLETED', rating: 9, genres: 'Drama', cast: 'Actor A', country: 'KR', tmdbId: 99 },
+    ] } } },
+    '@/generated/prisma/enums': { WatchStatus: { COMPLETED: 'COMPLETED' }, Country: { KR: 'KR', CN: 'CN' } },
+    '@/lib/tmdb': {
+      inferCountry: () => 'KR',
+      tmdb: { get: async (path) => {
+        if (path === '/genre/tv/list') { genreCalls.count++; return { data: { genres: [{ id: 18, name: 'Drama' }] } }; }
+        if (path === '/discover/tv') return { data: { results: [1, 2].map(id => ({ id, name: `Rec ${id}`, genre_ids: [18], vote_average: 8 })) } };
+        const id = Number(path.split('/')[2]);
+        if (failCredits.includes(id)) throw new Error('Timeout');
+        return { data: { cast: [{ name: 'Actor A', order: 0 }] } };
+      } },
+    },
+  }, { Date: FakeDate });
+}
+
+test('Recommendations: a failed cast lookup drops only the "Features" reason', async () => {
+  const recs = await recommender({ failCredits: [1] }).getRecommendations();
+  assert.equal(recs.length, 2);
+  assert.deepEqual(Array.from(recs[0].cast), []);
+  assert.ok(!recs[0].reasons.some(reason => reason.startsWith('Features')));
+  assert.ok(recs[1].reasons.includes('Features Actor A'));
+});
+
+test('Recommendations: the genre list is cached for a week, then fetched again', async () => {
+  const now = { value: Date.parse('2026-12-02T00:00:00Z') };
+  const genreCalls = { count: 0 };
+  const api = recommender({ now, genreCalls });
+  await api.getRecommendations();
+  now.value += 6 * 24 * 60 * 60 * 1000;
+  await api.getRecommendations();
+  assert.equal(genreCalls.count, 1);
+  now.value += 2 * 24 * 60 * 60 * 1000;
+  await api.getRecommendations();
+  assert.equal(genreCalls.count, 2);
+});

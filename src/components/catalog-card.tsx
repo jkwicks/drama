@@ -165,13 +165,17 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
           </p>
         </div>
 
-        {item.services.length > 0 ? (
+        {item.providers === null ? (
+          <p className="text-xs font-medium text-muted-foreground">
+            Availability unknown
+          </p>
+        ) : item.services.length > 0 ? (
           <div
             className="flex flex-wrap items-center gap-1"
             title={item.services.map((s) => s.label).join(", ")}
           >
             {item.services.map((service) => {
-              const provider = item.providers.find((p) =>
+              const provider = item.providers?.find((p) =>
                 service.providerIds.includes(p.id),
               )
               return (

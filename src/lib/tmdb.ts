@@ -341,7 +341,9 @@ export interface ShowDetails {
   voteAverage: number;
   tmdbShowStatus: string | null;
   seasons: ShowSeason[];
-  watchProviders: WatchProvider[];
+  /** Null when the availability lookup failed; the rest of the details still load. */
+  watchProviders: WatchProvider[] | null;
+  providersError: boolean;
   watchRegion: string;
 }
 
@@ -349,15 +351,22 @@ export interface ShowDetails {
  * Fetches the full detail payload shown in the show-details dialog: overview,
  * genres, top cast, watch providers, and the season list (used to drive the
  * per-season watched checklist). Excludes season 0 (TMDB's "Specials") from
- * the season list since those aren't part of a show's numbered run. Never
- * suppresses service errors: failures propagate to the API retry state.
+ * the season list since those aren't part of a show's numbered run. A failed
+ * details or credits request propagates to the API retry state; a failed
+ * availability lookup gives `watchProviders: null` with `providersError`.
  */
 export async function getShowDetails(tmdbId: number): Promise<ShowDetails | null> {
   try {
     const [{ data: details }, { data: credits }, watchProviders] = await Promise.all([
       tmdb.get<TmdbTvDetails & { name: string; original_name?: string }>(`/tv/${tmdbId}`),
       tmdb.get<TmdbCreditsResponse>(`/tv/${tmdbId}/credits`),
-      getWatchProviders(tmdbId, { strict: true }),
+      getWatchProviders(tmdbId, { strict: true }).catch((err) => {
+        console.warn(
+          `TMDB watch-providers fetch failed for tv/${tmdbId}:`,
+          err instanceof Error ? err.message : err,
+        );
+        return null;
+      }),
     ]);
 
     const topCast = [...(credits.cast ?? [])]
@@ -392,6 +401,7 @@ export async function getShowDetails(tmdbId: number): Promise<ShowDetails | null
       tmdbShowStatus: details.status ?? null,
       seasons,
       watchProviders,
+      providersError: watchProviders === null,
       watchRegion: (await getStreamingPreferences()).region,
     };
   } catch (err) {

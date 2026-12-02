@@ -75,6 +75,20 @@ export function ShowDetailsDialog({
       .finally(() => setLoading(false))
   }
 
+  const [retryingProviders, setRetryingProviders] = React.useState(false)
+  // Reloads the details in place, keeping what is shown if the retry fails.
+  function retryProviders() {
+    setRetryingProviders(true)
+    fetch(`/api/tmdb/show/${tmdbId}`)
+      .then((res) => {
+        if (!res.ok) throw new Error("Request failed")
+        return res.json()
+      })
+      .then((json: ShowDetailsResponse) => setData(json))
+      .catch(() => {})
+      .finally(() => setRetryingProviders(false))
+  }
+
   function handleSeasonStatus(seasonNumber: number, status: SeasonStatus | null) {
     if (!data?.library) return
     feedback.clear()
@@ -206,7 +220,19 @@ export function ShowDetailsDialog({
 
             <div>
               <h4 className="text-xs font-semibold text-foreground">Streaming · {details.watchRegion}</h4>
-              {details.watchProviders.length > 0 ? (
+              {details.watchProviders === null ? (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Couldn&rsquo;t load streaming info ·{" "}
+                  <button
+                    type="button"
+                    className="underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                    disabled={retryingProviders}
+                    onClick={retryProviders}
+                  >
+                    {retryingProviders ? "Retrying…" : "Retry"}
+                  </button>
+                </p>
+              ) : details.watchProviders.length > 0 ? (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   {groupStreamingProviders(details.watchProviders).map((provider) => (
                     <div

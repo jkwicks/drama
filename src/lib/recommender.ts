@@ -197,6 +197,7 @@ export async function getRecommendations(): Promise<Recommendation[]> {
 
   return Promise.all(
     candidates.map(async (item) => {
+      // A failed cast lookup only loses the "Features …" reason.
       let castNames: string[] = [];
       try {
         const { data: credits } = await tmdb.get<TmdbCreditsResponse>(
@@ -211,7 +212,6 @@ export async function getRecommendations(): Promise<Recommendation[]> {
           `TMDB credits fetch failed for tv/${item.id}:`,
           err instanceof Error ? err.message : err
         );
-        throw err;
       }
 
       const genreNames = item.genre_ids
