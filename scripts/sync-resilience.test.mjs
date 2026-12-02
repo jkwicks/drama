@@ -20,11 +20,13 @@ function load(file, dependencies, globals = {}) {
 }
 
 const services = load('src/lib/services.ts', {});
+const browseFilters = load('src/lib/browse-filters.ts', {}, { URLSearchParams });
 const streaming = { getStreamingPreferences: async () => ({ region: 'AU', providerIds: [8] }) };
 
 function catalogWith(failingIds) {
   return load('src/lib/catalog.ts', {
     '@/lib/streaming-preferences': streaming, '@/lib/services': services, '@/generated/prisma/enums': {},
+    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': browseFilters, '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
     '@/lib/tmdb': {
       tmdb: { get: async () => ({ data: { total_pages: 1, results: [1, 2, 3].map(id => ({ id, name: `Show ${id}`, vote_average: 5, origin_country: ['KR'] })) } }) },
@@ -45,8 +47,9 @@ test('Catalog: one failed provider lookup leaves the rest of the page intact', a
 });
 
 test('Catalog: the availability filter keeps titles whose availability is unknown', async () => {
+  // Phase 4.5: "on my services" is now choosing services; "not available" is availability: 'missing'.
   for (const availability of ['mine', 'missing']) {
-    const page = await catalogWith([2]).getCatalogPage({ query: 'Show', availability });
+    const page = await catalogWith([2]).getCatalogPage(availability === 'mine' ? { q: 'Show', services: ['8'] } : { q: 'Show', availability });
     const ids = page.items.map(item => item.tmdbId);
     assert.ok(ids.includes(2), `${availability} keeps the unknown title`);
     assert.deepEqual(ids, availability === 'mine' ? [1, 2] : [2, 3]);

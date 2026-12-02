@@ -65,20 +65,24 @@ test('Backfill reports entry IDs independently, continues after failure, and ret
   assert.deepEqual(writes, [1, 3, 2]);
 });
 
+// Phase 4.5: search filters apply to one page; a page they empty keeps its place in the paging.
 for (const availability of ['all', 'mine']) {
   test(`Empty filtered search page retains later TMDB pages (${availability})`, async () => {
+    const browseFilters = load('src/lib/browse-filters.ts', {});
     const catalog = load('src/lib/catalog.ts', {
       '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
-      '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
+      '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
       '@/lib/tmdb': {
         tmdb: { get: async () => ({ data: { total_pages: 8, results: [{ id: 1, name: 'Show', origin_country: ['KR'], vote_average: 5 }] } }) },
-        inferCountry: () => availability === 'all' ? 'OTHER' : 'KR',
-        getWatchProviders: async () => [], WATCH_REGION: 'US',
+        inferCountry: () => 'KR',
+        getWatchProviders: async () => [],
       },
-      '@/lib/services': { subscriptionProviderIds: ids => ids, matchedServices: () => [] },
-      '@/generated/prisma/enums': {},
+      '@/lib/services': load('src/lib/services.ts', {}),
+      '@/generated/prisma/enums': {}, 'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': browseFilters,
+      '@/lib/date': { localDateString: () => '2026-12-03' },
     });
-    const result = await catalog.getCatalogPage({ query: 'Show', page: 2, availability });
+    // "all": an origin filter empties the page; "mine": the title isn't on the chosen service.
+    const result = await catalog.getCatalogPage(availability === 'all' ? { q: 'Show', page: 2, origins: ['CN'] } : { q: 'Show', page: 2, services: ['8'] });
     assert.equal(result.items.length, 0);
     assert.equal(result.page, 2);
     assert.equal(result.totalPages, 8);

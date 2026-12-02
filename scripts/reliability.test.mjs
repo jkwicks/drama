@@ -89,6 +89,7 @@ test('A failed provider lookup affects one card, is not cached, and regions are 
   let fail = true;
   const lookups = [];
   const api = load('src/lib/catalog.ts', {
+    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': load('src/lib/browse-filters.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/streaming-preferences': streaming, '@/lib/services': services,
     '@/generated/prisma/enums': {}, '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
     '@/lib/tmdb': {
@@ -113,18 +114,22 @@ test('A failed provider lookup affects one card, is not cached, and regions are 
   assert.deepEqual(lookups, ['US', 'US', 'AU']);
 });
 
-test('No subscriptions means the mine filter is empty and missing retains titles', async () => {
+// Phase 4.5: with no subscriptions there are no service toggles; "not on my services" keeps everything.
+test('No subscriptions: "not on my services" keeps every title and sends no provider filter', async () => {
+  const calls = [];
   const api = load('src/lib/catalog.ts', {
+    'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': load('src/lib/browse-filters.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU', providerIds: [] }) },
     '@/lib/services': services, '@/generated/prisma/enums': {},
     '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
     '@/lib/tmdb': {
-      tmdb: { get: async () => ({ data: { results: [{ id: 1, name: 'Show', vote_average: 5 }], total_pages: 3 } }) },
+      tmdb: { get: async (_path, { params }) => { calls.push(params); return { data: { results: [{ id: 1, name: 'Show', vote_average: 5 }], total_pages: 3 } }; } },
       inferCountry: () => 'KR', getWatchProviders: async () => [{ id: 8, name: 'Netflix' }],
     },
   });
-  assert.equal((await api.getCatalogPage({ availability: 'mine' })).items.length, 0);
   assert.equal((await api.getCatalogPage({ availability: 'missing' })).items.length, 1);
+  assert.equal(calls[0].without_watch_providers, undefined);
+  assert.equal(calls[0].watch_region, undefined);
 });
 
 test('Upcoming sends date order and page, separates undated titles, and preserves empty-page pagination', async () => {

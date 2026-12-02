@@ -1,12 +1,17 @@
+import { unstable_cache } from "next/cache";
 import { getStreamingPreferences } from "@/lib/streaming-preferences";
 import { prisma } from "@/lib/prisma";
 import { tmdb, inferCountry, getWatchProviders, type WatchProvider } from "@/lib/tmdb";
-import { subscriptionProviderIds, matchedServices, type StreamingService } from "@/lib/services";
+import { groupStreamingProviders, subscriptionProviderIds } from "@/lib/services";
+import { DEFAULT_FILTERS, type BrowseFilters } from "@/lib/browse-filters";
+import { localDateString } from "@/lib/date";
 import { WatchStatus } from "@/generated/prisma/enums";
 
-const ORIGIN_COUNTRIES = "KR|CN|TW|HK";
+const ALL_ORIGINS = ["KR", "CN", "TW", "HK"];
 const MAX_TMDB_PAGE = 500;
 const PROVIDER_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+/** Discover and search pages are cached briefly, so "Load more" (which re-renders every loaded page) stays cheap. */
+const PAGE_CACHE_SECONDS = 10 * 60;
 
 interface TmdbCatalogItem {
   id: number;
@@ -27,6 +32,9 @@ interface TmdbCatalogResponse {
   total_pages?: number;
 }
 
+/** A service logo on a Browse card. */
+export interface CatalogService { id: number; name: string; logoPath: string | null; region?: string }
+
 export interface CatalogItem {
   tmdbId: number;
   title: string;
@@ -34,41 +42,34 @@ export interface CatalogItem {
   overview: string | null;
   posterPath: string | null;
   releaseYear: number | null;
+  firstAirDate: string | null;
   voteAverage: number;
   country: "KR" | "CN" | "OTHER";
+  originCountry: string | null;
   /** Null when the availability lookup failed: shown as "Availability unknown". */
   providers: WatchProvider[] | null;
-  services: StreamingService[];
-  // Current library record for this title, if the user is already tracking
-  // it — lets the browse card reflect (and toggle) its real state instead of
-  // just showing a one-time "added" confirmation.
+  /** Your services that carry it. */
+  services: CatalogService[];
+  /** Your library record for this title, so the card shows (and changes) its real state. */
   library: { id: string; status: WatchStatus; liked: boolean } | null;
 }
 
 export interface CatalogPage {
   items: CatalogItem[];
   page: number;
-  // Count of upstream TMDB pages, retained even when local filters empty a page.
+  /** Upstream TMDB pages, kept even when local filters empty a page. */
   totalPages: number;
 }
 
-export type AvailabilityFilter = "all" | "mine" | "missing";
-export type CountryFilter = "ALL" | "KR" | "CN";
-export type SortFilter = "popularity" | "rating" | "year";
-export type FormatFilter = "dramas" | "all";
+// TMDB TV genre ids for non-scripted formats (reality, talk, news, documentary):
+// left out of "Dramas". Discover and search results carry genre_ids, so this
+// needs no per-show details request.
+const NON_DRAMA_GENRE_IDS = new Set([10764, 10767, 10763, 99]);
 
-// TMDB TV genre ids for non-scripted formats (variety/talk shows, news,
-// documentaries) — excluded by default so the "Dramas" format filter doesn't
-// require exact per-show "type" data, which TMDB only exposes on the details
-// endpoint, not on discover/search result items.
-const NON_DRAMA_GENRE_IDS = new Set([10764 /* Reality */, 10767 /* Talk */, 10763 /* News */, 99 /* Documentary */]);
-
-// Floor applied to TMDB's vote_average.desc sort so a title with a handful of
-// 10/10 votes doesn't outrank well-reviewed, widely-watched shows.
+// Floor for "Top rated", so a title with a handful of 10/10 votes doesn't outrank well-reviewed shows.
 const MIN_VOTES_FOR_RATING_SORT = 50;
 
-// In-memory, resets on server restart — a personal-use browse cache, not the
-// durable per-drama sync that watch-providers.ts backs.
+// In-memory, resets on server restart: a browse cache, not the durable per-title sync.
 const providerCache = new Map<string, { providers: WatchProvider[]; ts: number }>();
 
 async function getCachedWatchProviders(tmdbId: number, region: string): Promise<WatchProvider[]> {
@@ -79,152 +80,117 @@ async function getCachedWatchProviders(tmdbId: number, region: string): Promise<
   return providers;
 }
 
-function toCatalogItem(
-  item: TmdbCatalogItem,
-  providers: WatchProvider[] | null,
-  library: CatalogItem["library"],
-  selectedIds: number[],
-): CatalogItem {
-  return {
-    tmdbId: item.id,
-    title: item.name,
-    originalTitle: item.original_name ?? null,
-    overview: item.overview || null,
-    posterPath: item.poster_path,
-    releaseYear: item.first_air_date ? Number(item.first_air_date.slice(0, 4)) : null,
-    voteAverage: item.vote_average,
-    country: inferCountry(item),
-    providers,
-    services: providers ? matchedServices(providers, selectedIds) : [],
-    library,
+const fetchTmdbPage = unstable_cache(async (path: string, params: Record<string, string | number | boolean>) => {
+  const { data } = await tmdb.get<TmdbCatalogResponse>(path, { params });
+  return { results: data.results ?? [], totalPages: Math.min(data.total_pages ?? 1, MAX_TMDB_PAGE) };
+}, ["browse-page"], { revalidate: PAGE_CACHE_SECONDS });
+
+/** /discover/tv parameters for these filters. Everything except "hide titles in my library" is applied by TMDB. */
+export function discoverParams(filters: BrowseFilters, region: string, myProviderIds: number[], page: number): Record<string, string | number> {
+  const params: Record<string, string | number> = {
+    with_origin_country: (filters.origins.length ? filters.origins : ALL_ORIGINS).join("|"),
+    sort_by: filters.sort === "top" ? "vote_average.desc" : filters.sort === "newest" ? "first_air_date.desc" : "popularity.desc",
+    page,
   };
+  if (filters.sort === "top") params["vote_count.gte"] = MIN_VOTES_FOR_RATING_SORT;
+  if (filters.sort === "newest") params["first_air_date.lte"] = localDateString();
+  if (filters.format === "dramas") params.without_genres = [...NON_DRAMA_GENRE_IDS].join(",");
+  if (filters.genres.length) params.with_genres = filters.genres.join("|");
+  if (filters.yearFrom) params["first_air_date.gte"] = `${filters.yearFrom}-01-01`;
+  if (filters.yearTo) params["first_air_date.lte"] = `${filters.yearTo}-12-31`;
+  if (filters.minScore) { params["vote_average.gte"] = filters.minScore; params["vote_count.gte"] ??= 10; }
+  const services = subscriptionProviderIds(filters.services.map(Number));
+  if (services.length) params.with_watch_providers = services.join("|");
+  if (filters.availability === "missing" && myProviderIds.length) params.without_watch_providers = subscriptionProviderIds(myProviderIds).join("|");
+  if (filters.offers.length) params.with_watch_monetization_types = filters.offers.map(o => o === "subscription" ? "flatrate" : o).join("|");
+  if (services.length || params.without_watch_providers || filters.offers.length) params.watch_region = region;
+  return params;
+}
+
+/** Search has no server-side filters: they apply to this page of results only. */
+function filterSearchPage(results: TmdbCatalogItem[], filters: BrowseFilters): TmdbCatalogItem[] {
+  const origins = filters.origins.length ? filters.origins : ALL_ORIGINS;
+  let filtered = results.filter(item => {
+    const origin = item.origin_country?.[0] ?? (item.original_language === "ko" ? "KR" : item.original_language === "zh" ? "CN" : null);
+    if (!origin || !origins.includes(origin)) return false;
+    if (filters.format === "dramas" && item.genre_ids?.some(id => NON_DRAMA_GENRE_IDS.has(id))) return false;
+    if (filters.genres.length && !item.genre_ids?.some(id => filters.genres.includes(id))) return false;
+    const year = item.first_air_date ? Number(item.first_air_date.slice(0, 4)) : null;
+    if (filters.yearFrom && (!year || year < filters.yearFrom)) return false;
+    if (filters.yearTo && (!year || year > filters.yearTo)) return false;
+    if (filters.minScore && item.vote_average < filters.minScore) return false;
+    return true;
+  });
+  if (filters.sort === "top") filtered = [...filtered].sort((a, b) => b.vote_average - a.vote_average);
+  else if (filters.sort === "newest") filtered = [...filtered].sort((a, b) => (b.first_air_date ?? "").localeCompare(a.first_air_date ?? ""));
+  return filtered;
 }
 
 /**
- * Browsable K/C-drama catalog page, backed by TMDB /discover/tv (or
- * /search/tv when a query is given). Availability filtering uses TMDB's
- * with_watch_providers/without_watch_providers discover params directly, so
- * "mine"/"missing" are exact across the whole catalog — except in search
- * mode, where TMDB has no equivalent param and the filter is applied only to
- * the titles already on that page of search results (best-effort, not an
- * exact count). A failed search or discover request propagates to the API
- * retry state; a failed availability lookup affects only its own card
- * (`providers: null`), and is not cached.
+ * One page of Browse (Phase 4.5): TMDB /discover/tv, or /search/tv with a
+ * query. Discover applies the filters across the whole catalogue; search
+ * can only filter the page it got (the page says so). A failed discover or
+ * search propagates; a failed availability lookup affects only its card
+ * (`providers: null`) and isn't cached.
  */
-export async function getCatalogPage(opts: {
-  query?: string;
-  page?: number;
-  availability?: AvailabilityFilter;
-  country?: CountryFilter;
-  sort?: SortFilter;
-  format?: FormatFilter;
-}): Promise<CatalogPage> {
+export async function getCatalogPage(opts: Partial<BrowseFilters> & { page?: number } = {}): Promise<CatalogPage> {
+  const filters: BrowseFilters = { ...DEFAULT_FILTERS, ...opts };
   const preferences = await getStreamingPreferences();
-  const providerIds = subscriptionProviderIds(preferences.providerIds);
   const page = Math.min(Math.max(Math.trunc(opts.page ?? 1) || 1, 1), MAX_TMDB_PAGE);
-  const query = opts.query?.trim() ?? "";
-  const availability = opts.availability ?? "all";
-  const country = opts.country ?? "ALL";
-  const sort = opts.sort ?? "popularity";
-  const format = opts.format ?? "dramas";
+  const query = filters.q.trim();
+  const selected = new Set(subscriptionProviderIds(preferences.providerIds));
 
   try {
     let results: TmdbCatalogItem[];
     let totalPages: number;
-
     if (query) {
-      const { data } = await tmdb.get<TmdbCatalogResponse>("/search/tv", {
-        params: { query, page },
-      });
-      results = (data.results ?? []).filter((item) => inferCountry(item) !== "OTHER");
-      if (country !== "ALL") {
-        results = results.filter((item) => inferCountry(item) === country);
-      }
-      // TMDB's search endpoint has no with_type/without_genres param either,
-      // so — like availability/sort below — this filters only this page's
-      // results using the genre_ids search already returns per item.
-      if (format === "dramas") {
-        results = results.filter(
-          (item) => !item.genre_ids?.some((id) => NON_DRAMA_GENRE_IDS.has(id)),
-        );
-      }
-      // TMDB's search endpoint has no sort_by param, so — like the
-      // availability filter above — a non-default sort is applied only to
-      // this page's results, not the whole result set.
-      if (sort === "rating") {
-        results = [...results].sort((a, b) => b.vote_average - a.vote_average);
-      } else if (sort === "year") {
-        results = [...results].sort((a, b) =>
-          (b.first_air_date ?? "").localeCompare(a.first_air_date ?? ""),
-        );
-      }
-      totalPages = Math.min(data.total_pages ?? 1, MAX_TMDB_PAGE);
+      const data = await fetchTmdbPage("/search/tv", { query, page });
+      results = filterSearchPage(data.results, filters);
+      totalPages = data.totalPages;
     } else {
-      const params: Record<string, string | number> = {
-        with_origin_country:
-          country === "KR" ? "KR" : country === "CN" ? "CN|TW|HK" : ORIGIN_COUNTRIES,
-        sort_by:
-          sort === "rating"
-            ? "vote_average.desc"
-            : sort === "year"
-              ? "first_air_date.desc"
-              : "popularity.desc",
-        page,
-      };
-      if (sort === "rating") {
-        params["vote_count.gte"] = MIN_VOTES_FOR_RATING_SORT;
-      }
-      if (format === "dramas") {
-        params.without_genres = [...NON_DRAMA_GENRE_IDS].join(",");
-      }
-      if (availability === "mine" && providerIds.length) {
-        params.with_watch_providers = providerIds.join("|");
-        params.watch_region = preferences.region;
-      } else if (availability === "missing" && providerIds.length) {
-        params.without_watch_providers = providerIds.join("|");
-        params.watch_region = preferences.region;
-      }
-
-      const { data } = await tmdb.get<TmdbCatalogResponse>("/discover/tv", { params });
-      results = data.results ?? [];
-      totalPages = Math.min(data.total_pages ?? 1, MAX_TMDB_PAGE);
+      const data = await fetchTmdbPage("/discover/tv", discoverParams(filters, preferences.region, preferences.providerIds, page));
+      results = data.results;
+      totalPages = data.totalPages;
     }
 
     const tracked = await prisma.drama.findMany({
-      where: { tmdbId: { not: null }, removedAt: null },
+      where: { tmdbId: { in: results.map(r => r.id) }, removedAt: null },
       select: { id: true, tmdbId: true, status: true, liked: true },
     });
-    const trackedByTmdbId = new Map(
-      tracked.map((d) => [d.tmdbId as number, { id: d.id, status: d.status, liked: d.liked }]),
-    );
+    const trackedByTmdbId = new Map(tracked.map(d => [d.tmdbId as number, { id: d.id, status: d.status, liked: d.liked }]));
+    if (filters.hideLibrary) results = results.filter(r => !trackedByTmdbId.has(r.id));
 
-    const lookups = await Promise.allSettled(
-      results.map((item) => getCachedWatchProviders(item.id, preferences.region)),
-    );
-    let items = results.map((item, index) => {
+    const lookups = await Promise.allSettled(results.map(item => getCachedWatchProviders(item.id, preferences.region)));
+    let items: CatalogItem[] = results.map((item, index) => {
       const lookup = lookups[index];
       if (lookup.status === "rejected") {
-        console.warn(
-          `TMDB watch-providers lookup failed for tv/${item.id}:`,
-          lookup.reason instanceof Error ? lookup.reason.message : lookup.reason,
-        );
+        console.warn(`TMDB watch-providers lookup failed for tv/${item.id}:`, lookup.reason instanceof Error ? lookup.reason.message : lookup.reason);
       }
-      return toCatalogItem(
-        item,
-        lookup.status === "fulfilled" ? lookup.value : null,
-        trackedByTmdbId.get(item.id) ?? null,
-        preferences.providerIds,
-      );
+      const providers = lookup.status === "fulfilled" ? lookup.value : null;
+      return {
+        tmdbId: item.id,
+        title: item.name,
+        originalTitle: item.original_name && item.original_name !== item.name ? item.original_name : null,
+        overview: item.overview || null,
+        posterPath: item.poster_path,
+        releaseYear: item.first_air_date ? Number(item.first_air_date.slice(0, 4)) : null,
+        firstAirDate: item.first_air_date || null,
+        voteAverage: item.vote_average,
+        country: inferCountry(item),
+        originCountry: item.origin_country?.[0] ?? null,
+        providers,
+        services: providers ? groupStreamingProviders(providers).filter(p => p.providerIds.some(id => selected.has(id))).map(p => ({ id: p.id, name: p.name, logoPath: p.logoPath })) : [],
+        library: trackedByTmdbId.get(item.id) ?? null,
+      };
     });
 
-    // Search mode has no server-side availability filter — apply it to this
-    // page's results only (see doc comment above). Titles whose availability
-    // is unknown are kept rather than wrongly excluded.
-    if ((query || !providerIds.length) && availability !== "all") {
-      items = items.filter((item) =>
-        item.providers === null ||
-        (availability === "mine" ? item.services.length > 0 : item.services.length === 0),
-      );
+    // Search has no availability parameters: filter this page by its own lookups,
+    // keeping titles whose availability is unknown rather than wrongly hiding them.
+    if (query && (filters.services.length || filters.availability === "missing")) {
+      const wanted = new Set(subscriptionProviderIds(filters.services.map(Number)));
+      items = items.filter(item => item.providers === null || (filters.availability === "missing"
+        ? item.services.length === 0
+        : groupStreamingProviders(item.providers).some(p => p.providerIds.some(id => wanted.has(id)))));
     }
 
     return { items, page, totalPages };
@@ -233,3 +199,9 @@ export async function getCatalogPage(opts: {
     throw err;
   }
 }
+
+/** TMDB's TV genres for the filter drawer, cached for a week. Empty if TMDB fails. */
+export const getTvGenres = unstable_cache(async (): Promise<{ id: number; name: string }[]> => {
+  const { data } = await tmdb.get<{ genres?: { id: number; name: string }[] }>("/genre/tv/list");
+  return (data.genres ?? []).filter(g => !NON_DRAMA_GENRE_IDS.has(g.id)).sort((a, b) => a.name.localeCompare(b.name));
+}, ["tv-genres"], { revalidate: 7 * 24 * 60 * 60 });

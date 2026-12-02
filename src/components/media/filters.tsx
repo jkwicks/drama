@@ -63,7 +63,7 @@ export function FilterDrawer({ title = "Filters", activeCount = 0, onReset, chil
   const wide = useMediaQuery("(min-width: 768px)")
   return (
     <Drawer.Root swipeDirection={wide ? "right" : "down"}>
-      <Drawer.Trigger render={<Button variant="outline" className="gap-2 rounded-full px-4" />}>
+      <Drawer.Trigger data-slot="filter-trigger" render={<Button variant="outline" className="gap-2 rounded-full px-4" />}>
         <SlidersHorizontalIcon aria-hidden="true" />{title}{activeCount > 0 && <span className="rounded-full bg-primary px-1.5 text-2xs font-semibold text-primary-foreground tabular-nums">{activeCount}</span>}
       </Drawer.Trigger>
       <Drawer.Portal>
