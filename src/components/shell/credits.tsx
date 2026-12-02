@@ -15,6 +15,7 @@ export function Credits({ detailed = false }: { detailed?: boolean }) {
         <p className="max-w-prose">This application uses TMDB and the TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB.</p>
       </div>
       <p>Streaming availability data provided by <a href="https://www.justwatch.com/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">JustWatch</a>.</p>
+      {detailed && <p>Links to MyDramaList and AsianWiki via <a href="https://www.wikidata.org/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">Wikidata</a>. Nothing is fetched from either site.</p>}
       {detailed && <p>TMDB lists which services carry a title and how (subscription, free, with ads, rent or buy), but not prices, and doesn&rsquo;t link straight into streaming apps: &ldquo;Watch&rdquo; opens TMDB&rsquo;s watch page for the title.</p>}
     </div>
   )

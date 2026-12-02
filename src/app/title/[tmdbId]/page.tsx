@@ -17,6 +17,7 @@ import { SeasonCards } from "@/components/title/season-cards"
 import { CastRow } from "@/components/title/cast-row"
 import { SimilarRail } from "@/components/title/similar-rail"
 import { countryName } from "@/lib/regions"
+import { ExternalLinks } from "@/components/person/external-links"
 
 function parseId(raw: string): number | null {
   const id = Number(raw)
@@ -147,6 +148,7 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
             {hero.status && <><dt className="text-muted-foreground">Status</dt><dd>{hero.status}</dd></>}
             {details && details.voteCount > 0 && <><dt className="text-muted-foreground">TMDB score</dt><dd>{details.voteAverage.toFixed(1)} / 10 from {details.voteCount.toLocaleString("en-AU")} votes</dd></>}
           </dl>
+          <Suspense fallback={null}><ExternalLinks kind="tv" tmdbId={tmdbId} /></Suspense>
         </Section>
 
         <Section id="watch" title={`Where to watch in ${countryName(preferences.region) ?? preferences.region}`}>

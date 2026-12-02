@@ -81,6 +81,13 @@ model Drama {
 
   removedAt     DateTime?
 
+  // MyDramaList and AsianWiki IDs from Wikidata (Phase 4.8), for link-outs
+  // only: the app never requests anything from either site. Wikidata is CC0,
+  // so these aren't TMDB data; they are re-checked every 6 months.
+  mdlId          String?
+  asianWikiId    String?
+  linksFetchedAt DateTime?
+
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
 
@@ -135,6 +142,21 @@ model Person {
   profilePath String?
   fetchedAt   DateTime
   credits     DramaCredit[]
+  // MyDramaList and AsianWiki IDs from Wikidata (Phase 4.8); see Drama.
+  mdlId          String?
+  asianWikiId    String?
+  linksFetchedAt DateTime?
+}
+
+// TMDB's /person/{id} response with tv_credits and external_ids, for actor
+// pages (Phase 4.8). Reused for 7 days, then refreshed in the background on
+// the next visit; rows over 6 months old are deleted (TMDB terms).
+model PersonCache {
+  personId  Int      @id // TMDB person ID
+  data      String // JSON, see src/lib/person.ts
+  fetchedAt DateTime
+
+  @@index([fetchedAt])
 }
 
 // A cast member of a library title, from /tv/{id}/aggregate_credits: the top

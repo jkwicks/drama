@@ -14,7 +14,9 @@ import { PosterCardSkeleton } from "@/components/media/poster-card"
 
 export const metadata: Metadata = { title: "Library · My Dramas" }
 
-export default async function LibraryPage() {
+export default async function LibraryPage({ searchParams }: PageProps<"/library">) {
+  const personParam = (await searchParams).person
+  const personId = typeof personParam === "string" && /^\d+$/.test(personParam) ? Number(personParam) : null
   const { region, providerIds } = await getStreamingPreferences()
   const selected = new Set(subscriptionProviderIds(providerIds))
   // Viewings without episodes, plus an episode count for each (Phase 3), and cast IDs (Phase 4.8).
@@ -54,11 +56,14 @@ export default async function LibraryPage() {
     .sort((a, b) => Number(b.yours) - Number(a.yours) || (b.count ?? 0) - (a.count ?? 0) || a.name.localeCompare(b.name))
     .map(({ yours: _yours, ...toggle }) => { void _yours; return toggle })
 
+  // "Shows with [actor]" (Phase 4.8) names the actor in its filter chip.
+  const personName = personId ? (await prisma.person.findUnique({ where: { id: personId }, select: { name: true } }))?.name ?? null : null
+
   // After the response: refresh stale Watching titles and catch up availability and cast.
   after(() => startBackgroundRefresh(region))
   return (
     <Suspense fallback={<div className="mx-auto grid w-full max-w-7xl grid-cols-2 gap-3 px-(--gutter) pt-6 sm:grid-cols-4 lg:grid-cols-6">{Array.from({ length: 12 }, (_, i) => <PosterCardSkeleton key={i} />)}</div>}>
-      <LibraryBoard dramas={dramas} services={serviceToggles} />
+      <LibraryBoard dramas={dramas} services={serviceToggles} personName={personName} />
     </Suspense>
   )
 }
