@@ -8,7 +8,7 @@ This document records every external data source the app uses, the terms that ap
 | **Next review due** | **2 June 2027** (no later than 2 December 2027) |
 | Owner | The app's single user |
 
-> **Action due before the next review:** all 325 active titles were last synced from TMDB between 25 Aug and 6 Oct 2026. TMDB's 6-month limit (see [§2.1](#21-tmdb-the-movie-database)) means every title must be refreshed **by 25 Feb 2027**. Run Library tools → Refresh Library → "Refresh all titles" in January 2027. Do this even if the Phase 2 background refresh is in place, unless it already covers every title (see [§4](#4-what-is-stored-and-how-long)).
+> **Action due before the next review:** all 325 active titles were last synced from TMDB between 25 Aug and 6 Oct 2026. TMDB's 6-month limit (see [§2.1](#21-tmdb-the-movie-database)) means every title must be refreshed **by 25 Feb 2027**. Run Library tools → Refresh Library → "Refresh all titles" in January 2027. Do this even though the Phase 2 background refresh is in place: it catches up every title once after Phase 2 is deployed (none have cast or AU availability yet), but it does not keep refreshing titles just because they are old (see [§4](#4-what-is-stored-and-how-long)).
 
 ---
 
@@ -141,7 +141,7 @@ Where they appear: the app footer and **Settings › About** (Phase 4.2). Until 
 
 | Data | Where | Freshness timestamp | Refreshed by |
 |---|---|---|---|
-| Title, original title, overview, poster, backdrop, year, genres, cast names, origin country | `Drama` | `watchProvidersSyncedAt` (refresh updates metadata and providers together) | Manual Refresh. Phase 2.5 adds background refresh. |
+| Title, original title, overview, poster, backdrop, year, genres, cast names, origin country | `Drama` | `watchProvidersSyncedAt` (refresh updates metadata and providers together) | Manual Refresh. The Phase 2.5 background refresh covers Watching titles and titles still catching up (another region, or no cast), not titles that are merely old. |
 | Streaming availability (JSON, tagged with region) | `Drama.watchProviders` | `watchProvidersSyncedAt` | Same |
 | Airing data (next and last episode, episode count, TMDB status) | `Drama.*Episode*`, `tmdbShowStatus` | `airingSyncedAt` | Refresh (Watching titles only); background every 12 h (Phase 2.5) |
 | Season list | `Drama.tmdbSeasons` (Phase 2.4) | `watchProvidersSyncedAt` | Same as metadata |

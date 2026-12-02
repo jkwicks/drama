@@ -109,3 +109,95 @@ Today the cast is stored as the top 5 names in one comma-separated text field (`
 - [ ] Show details for a title whose providers call fails still shows synopsis, cast and seasons.
 - [ ] Set a Watching title's `airingSyncedAt` to 2 days ago and load the Library. Within a minute, `airingSyncedAt` is current.
 - [ ] Search the Library by a C-drama's English alternative title and find it.
+
+## Progress
+
+- [x] 2.1 Retry, backoff and a concurrency limit in one place (`56804ee`)
+- [x] 2.2 Failures stay local (`4ee4fbe`)
+- [x] 2.3 One details request per refresh (`8ce36f1`)
+- [x] 2.4 Season cache on `Drama` (`04212dd`)
+- [x] 2.5 Refresh Watching shows automatically (`a07b0e7`)
+- [x] 2.6 Titles and origin, including the optional `originCountry` (`b0ebcd2`)
+- [x] 2.7 Australia by default; preferences stored on the server (`343bb95`)
+- [x] 2.8 Cast with TMDB person IDs (`072305e`)
+- [ ] Manual checks (above)
+
+## Session notes
+
+### 2 December 2026
+
+Branch `v2-phase-2`, based on `main` (which already contains Phases 0 and 1). Not merged. `npm run verify` passes: 98 tests, lint, tsc, `prisma validate` and the build.
+
+**Order:** 2.1 → 2.2 → 2.3 → 2.4 → 2.6 → 2.8 → 2.7 → 2.5. The background job (2.5) came last, so it was built once with all three of its jobs.
+
+**Done**
+- **2.1:** `src/lib/tmdb-request.ts` wraps the Axios adapter of the shared `tmdb` client, so every TMDB call gets retries, backoff and the limit without call-site changes.
+  - Up to 3 attempts for network errors, timeouts, 5xx and 429. Backoff is about 300 ms, then 900 ms, with jitter; `Retry-After` is honoured, capped at 10 s.
+  - At most 8 requests in flight. A slot is held only while a request is on the wire, not during backoff.
+  - Other 4xx are never retried. A 401 is logged once.
+  - `TMDB_FAULT_RATE` (0–1) fails that share of per-title `/watch/providers` requests with a fake 503, which goes through the normal retries.
+  - The recommender's genre cache expires after 1 week.
+  - Tested with a fake transport, and once against a local HTTP server with real Axios.
+- **2.2:**
+  - Browse uses `Promise.allSettled`. A failed lookup gives `providers: null` and the card says "Availability unknown"; the availability filter keeps those titles.
+  - A failed recommendation cast lookup gives `cast: []`.
+  - Show details returns `watchProviders: null` with `providersError: true`. The dialog shows "Couldn't load streaming info · Retry", and Retry reloads the details in place.
+- **2.3:** add, backfill, refresh and replace match use one request: `/tv/{id}?append_to_response=aggregate_credits,alternative_titles,watch/providers`.
+  - The shape was checked against a live response.
+  - A reply missing an appended part counts as a failure, so nothing is cleared.
+  - `getDramaAiringInfo` is gone, replaced by `airingFromDetails` on the same response.
+  - The commit logic lives in `src/lib/library-sync.ts` (`syncDramaFromTmdb`), shared by manual and background refresh.
+- **2.4:** `Drama.tmdbSeasons` (`src/lib/tmdb-seasons.ts`) is filled on add, backfill, refresh and replace match, and included in backup export/import with validation. Backups stay version 1.
+- **2.5:** the Library page calls `after(() => startBackgroundRefresh(region))` (`src/lib/background-refresh.ts`).
+  - Each run refreshes up to 10 Watching titles over 12 h old, then up to 20 catch-up titles, oldest first. A catch-up title has availability for another region (legacy arrays count as US), or no credits.
+  - One run at a time, at least 10 minutes apart.
+  - Library tools shows "· Watching shows updated 3h ago".
+- **2.6:**
+  - `altTitles` and `originCountry` are stored on add and refresh.
+  - Library search matches title, original title and alternative titles.
+  - Refresh replaces a title with no Latin letters with TMDB's English name.
+  - The Country filter adds "Chinese · Mainland China / Taiwan / Hong Kong".
+- **2.7:**
+  - A `Setting` table stores the streaming preferences. Default: AU with Netflix 8, Prime Video 119, Disney+ 337, SBS On Demand 132 and ABC iview 135.
+  - An old cookie moves to the database on first read, except a US one, which is ignored (your choice). Saving deletes the cookie.
+  - Backups carry an optional `settings` field.
+- **2.8:** `Person` and `DramaCredit` hold the top 20 cast from `aggregate_credits`, replaced in the same transaction as the rest of each TMDB write. `Drama.cast` is still filled. Credits aren't in backups (README says so).
+- **Migrations** (each created and tested on a copy of the library only; the live `dev.db` was not touched):
+  - `20261202053530_tmdb_seasons_alt_titles_origin`: three nullable `Drama` columns.
+  - `20261202053819_person_and_drama_credit`
+  - `20261202054036_setting`
+- **Docs:** README, ARCHITECTURE and `data-sources-and-terms.md` are updated (endpoints, genre cache TTL, origin, freshness note).
+- **End-to-end smoke test** (`next dev` on port 3102 against a migrated copy, live TMDB):
+  - The first Library load ran the background job: "21 updated, 0 failed (1 Watching, 20 catching up)". That gave 408 credits, 380 people, 21 titles tagged AU, and the Watching show's airing data refreshed.
+  - The next load within 10 minutes didn't start another run, and showed "Watching shows updated just now".
+  - With `TMDB_FAULT_RATE=1`, Browse returned 200 with all 20 cards unknown, and Show details kept synopsis, cast and seasons with `providersError: true`.
+
+**Deviations from the plan**
+- **Branch name:** `v2-phase-2`, matching the earlier phases.
+- **Availability in the same request:** refresh appends `watch/providers` as well, so a title is one request rather than two. Show details still fetches availability separately, so it can fail on its own (2.2).
+- **Cast from `aggregate_credits` everywhere:** `Drama.cast` (top 5) and the Show details cast (top 8) now come from `aggregate_credits`. The old `/credits` call remains only for recommendation candidates outside the library.
+- **The background job refreshes whole titles:** for region and cast catch-up it does a full refresh with the same strict rules, since it's the same single request. Region and missing cast share one budget of 20 per run, not 20 each. Nearly every title needs both, so the library catches up in about 17 runs.
+- **"Updated … ago"** shows the oldest `airingSyncedAt` among Watching titles, and is hidden when nothing is Watching.
+- **`connection()` in the root layout:** without the cookie read, Next would otherwise prerender pages at build time. All routes are confirmed dynamic (ƒ) in the build.
+- **Prime Video grouping:** Prime Video's AU ID (119) joins its US ID and ad tier in `services.ts`.
+- **Viki and iQIYI aren't defaults.** You asked for them, but TMDB has no AU entry for either. Filtering AU by them returns 0 K/C-dramas, and the settings dialog couldn't show them to untick.
+- **Episode counts:** when TMDB's `total_episode_count` is 0, the count is summed from the person's roles.
+- **Restoring a removed title** still makes no TMDB call (Phase 1 rule), so its credits come from the background job.
+- **Person IDs:** Prisma generated `Person.id` as `INTEGER PRIMARY KEY AUTOINCREMENT` (its SQLite default for an `Int @id`). It's harmless, because TMDB IDs are always supplied.
+
+**Open items**
+1. **Deploy** to apply the three migrations: `npm run deploy` backs up first. Until then, the dev server on port 3001 (which uses the same `dev.db`) fails on the new code. After deploying, the library catches up over about 17 Library visits, or straight away with Refresh all titles.
+2. **Leftover `Person` rows:** they remain when a title's cast changes or a match is replaced. They're harmless; clean them up in Phase 6 (and in the §4.4 purge).
+3. **Background refresh triggers:** only Library visits trigger it, not Browse or Upcoming.
+4. **Kocowa (for interest):** in AU, TMDB lists 783 Korean titles on Kocowa. 560 scripted dramas are on none of your five services: mostly long-running daily or weekend dramas and historical series (Jewel in the Palace, Jumong, High Kick, Giant, Dream High). None are in your library. Phase 4's service filters could offer an "on services I don't have" view.
+5. **Carried over:** moving the region setting to Settings › Advanced (Phase 4), the TMDB credit (Phase 4.2), and the open items from Phases 0 and 1.
+6. **Plans README:** tick Phase 2 once the manual checks pass.
+
+**How to run the manual checks**
+- Fault injection: start any server with `TMDB_FAULT_RATE=1` (every per-title availability lookup fails) or `0.5`.
+- Stale Watching title, on the live library after deploying (back up first) or on a copy:
+  ```sh
+  sqlite3 dev.db "update Drama set airingSyncedAt = strftime('%Y-%m-%dT%H:%M:%S.000+00:00','now','-2 days') where status='WATCHING';"
+  ```
+  Then load the Library and re-check `airingSyncedAt` after a minute. The 10-minute guard applies per server process: restart the server, or wait 10 minutes, if a run just happened.
+- Credit coverage: `select count(distinct dramaId) from DramaCredit;` against `select count(*) from Drama where tmdbId is not null and removedAt is null;`.

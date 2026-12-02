@@ -2,7 +2,7 @@
 
 ## Runtime
 
-Next.js 16 App Router runs React 19 server and client components. The root layout loads streaming preferences from an HTTP-only cookie and renders shared Library / Browse / Upcoming navigation with Add Drama. Pages and client URL hooks have Suspense boundaries and loading skeletons.
+Next.js 16 App Router runs React 19 server and client components. The root layout calls `connection()` (so every page renders per request), loads the streaming preferences from the `Setting` table, and renders shared Library / Browse / Upcoming navigation with Add Drama. Pages and client URL hooks have Suspense boundaries and loading skeletons.
 
 ```mermaid
 flowchart TD
@@ -43,7 +43,11 @@ Backups: `scripts/backup-db.sh` (`npm run db:backup`) uses SQLite's online backu
 
 `src/lib/prisma.ts` constructs Prisma Client using `@prisma/adapter-better-sqlite3` with `fileMustExist: true`, so a wrong path fails instead of creating an empty library. Generated code lives in `src/generated/prisma` (gitignored; `postinstall` runs `prisma generate`); migrations live in `prisma/migrations`. The CLI loads `.env` through `prisma.config.ts`.
 
-The `Drama` model contains a unique optional TMDB ID; titles/country/overview/artwork; genres and cast; watch status, rating, liked and completion date; ordering; airing signals; region-tagged streaming JSON and sync timestamps; watched-season numbers; creation/update timestamps; and a nullable `removedAt`. Active queries exclude removed records. Removal is reversible. There is no permanent removal flow.
+The `Drama` model contains a unique optional TMDB ID; titles/country/overview/artwork; genres and cast names; watch status, rating, liked and completion date; ordering; airing signals; region-tagged streaming JSON and sync timestamps; watched-season numbers; the TMDB season list (`tmdbSeasons`, JSON, season 0 excluded, unknown episode counts as null; `src/lib/tmdb-seasons.ts`); alternative titles (`altTitles`, pipe separated) and the raw `originCountry`; creation/update timestamps; and a nullable `removedAt`.
+
+`Person` (TMDB person ID, name, photo, `fetchedAt`) and `DramaCredit` (drama, person, character, billing order, episode count) hold each title's top 20 cast from `aggregate_credits`. A title's credits are replaced as a whole, with the Person rows upserted, in the same transaction as the rest of its TMDB write. `Drama.cast` (top 5 names) stays filled until Phase 6.
+
+`Setting` holds app-wide preferences as JSON by key. `streaming` (`src/lib/streaming-preferences.ts`) is `{ region, providerIds }`, defaulting to AU. On the first read with no row, a pre-Phase 2 per-browser cookie is moved into it unless that cookie is set to the US; saving deletes the cookie. Active queries exclude removed records. Removal is reversible. There is no permanent removal flow.
 
 **Server actions return results.** Every action in `src/app/actions.ts` returns `ActionResult<T>` (`src/lib/action-result.ts`): `{ ok: true, data }` or `{ ok: false, error }`. Next.js strips the message from errors thrown by production server actions, so actions never let one escape:
 
@@ -77,17 +81,23 @@ Status/rating/likes and season updates use validated server actions and mutation
 
 Replacing a TMDB match enriches strictly before updating metadata. User status/rating/likes/date survive; old season and airing signals reset. The unique TMDB constraint rejects a collision with another record. Completion dates can be corrected or cleared independently.
 
-Backup export serializes every record, including removed titles. Import validates its version, field types, enums, bounds, dates and duplicate identities before a transaction. A problem is reported with its row number and title. Duplicates match by ID or TMDB ID and can be skipped or replaced. Transaction failures roll back the batch. Browser settings are not part of the export.
+Backup export serializes every record, including removed titles. Import validates its version, field types, enums, bounds, dates and duplicate identities before a transaction. A problem is reported with its row number and title. Duplicates match by ID or TMDB ID and can be skipped or replaced. Transaction failures roll back the batch. The export includes `Setting` rows as an optional `settings` field (validated; unknown keys are rejected). Cast credits are not exported: refresh rebuilds them.
 
 The former unused `TMDBConfig` model is removed by the recovery migration. TMDB credentials come only from `TMDB_API_KEY`.
 
 ## TMDB and availability
 
-`src/lib/tmdb.ts` owns server-side Axios requests with a 10-second timeout. Strict enrichment propagates failures; successful empty provider results clear old availability. Search, catalog, discovery and recommendation APIs return error responses so clients can retry rather than presenting outages as empty results.
+`src/lib/tmdb.ts` owns the server-side Axios client (10-second timeout per attempt). Its adapter is wrapped by `src/lib/tmdb-request.ts`, so every request gets up to 3 attempts for network errors, timeouts, 5xx and 429 (exponential backoff with jitter, `Retry-After` capped at 10 s), never retries other 4xx, logs a 401 once, and is limited to 8 requests in flight across the server. `TMDB_FAULT_RATE` injects 503s into per-title provider lookups for testing.
 
-Provider caches are keyed by show and region, expire after six hours, and cache only successful responses. Genre caches also retain only successful responses. Streaming preferences choose region/provider IDs via TMDB lists. Stored provider JSON includes region; legacy arrays represent US. Cards hide availability for a mismatched region until refreshed.
+Add, backfill, refresh and replace match fetch each title with **one request**: `/tv/{id}?append_to_response=aggregate_credits,alternative_titles,watch/providers` (`fetchTvBundle`). A reply missing an appended part counts as a failure. Strict enrichment propagates failures; successful empty provider results clear old availability. `src/lib/library-sync.ts` (`syncDramaFromTmdb`) commits a refresh: metadata, availability, seasons, alternative titles, origin, cast and (for Watching titles) airing data in one transaction, only after the lookup succeeded. A stored title with no Latin letters takes TMDB's English name when there is one.
 
-Refresh clients fetch the active title list and invoke the strict refresh action one title at a time. Progress and failures update after each response; retry targets failed IDs only. Metadata, providers and airing signals commit together only after all required lookups succeed. Closing the dialog leaves its mounted refresh running; leaving the Library page stops further client-driven requests after the current invocation's lifecycle.
+Failures stay local. Browse settles each provider lookup separately: a failure gives `providers: null` ("Availability unknown"), and the availability filter keeps those titles. Show details fetches availability separately from details and cast, so its failure gives `watchProviders: null` with `providersError`. A failed recommendation cast lookup only drops the "Features …" reason. Search, catalog, discovery and recommendation APIs still return error responses when their main request fails, so clients can retry rather than presenting outages as empty results.
+
+**Background refresh** (`src/lib/background-refresh.ts`): the Library page calls `after(() => startBackgroundRefresh(region))`. A run refreshes up to 10 Watching titles with `airingSyncedAt` over 12 hours old, then up to 20 titles whose availability is for another region (legacy arrays count as US) or that have no credits, oldest first, through `syncDramaFromTmdb`. A module-level promise allows one run at a time, and runs start at least 10 minutes apart.
+
+Provider caches are keyed by show and region, expire after six hours, and cache only successful responses. The recommender's genre cache keeps only successful responses and expires after a week. Streaming preferences choose region/provider IDs via TMDB lists. Stored provider JSON includes region; legacy arrays represent US. Cards hide availability for a mismatched region until refreshed.
+
+Refresh clients fetch the active title list and invoke the strict refresh action one title at a time. Progress and failures update after each response; retry targets failed IDs only. Each title is one TMDB request, committed by `syncDramaFromTmdb` only after it succeeds. Closing the dialog leaves its mounted refresh running; leaving the Library page stops further client-driven requests after the current invocation's lifecycle.
 
 ## Routes and UI
 
