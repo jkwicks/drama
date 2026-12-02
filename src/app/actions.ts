@@ -104,15 +104,20 @@ export async function moveDramaToTopOfQueue(id: string) {
   });
 }
 
+/**
+ * Records today as the completion date only if the title has none, so
+ * finishing a rewatch keeps the first completion date. Edit can still change it.
+ */
+async function stampFirstCompletion(tx: Prisma.TransactionClient, id: string) {
+  await tx.drama.updateMany({ where: { id, lastWatched: null }, data: { lastWatched: todayDateOnly() } });
+}
+
 export async function setDramaStatus(id: string, status: WatchStatus) {
   return runAction("setDramaStatus", async () => {
     validId(id); validStatus(status);
-    await prisma.drama.update({
-      where: { id },
-      data: {
-        status,
-        lastWatched: status === WatchStatus.COMPLETED ? todayDateOnly() : undefined,
-      },
+    await prisma.$transaction(async (tx) => {
+      await tx.drama.update({ where: { id }, data: { status } });
+      if (status === WatchStatus.COMPLETED) await stampFirstCompletion(tx, id);
     });
     revalidatePath("/");
   });
@@ -144,13 +149,9 @@ export async function setDramaLiked(id: string, liked: boolean) {
 export async function setDramaStatusAndLiked(id: string, status: WatchStatus, liked: boolean) {
   return runAction("setDramaStatusAndLiked", async () => {
     validId(id); validStatus(status); validBoolean(liked);
-    await prisma.drama.update({
-      where: { id },
-      data: {
-        status,
-        liked,
-        lastWatched: status === WatchStatus.COMPLETED ? todayDateOnly() : undefined,
-      },
+    await prisma.$transaction(async (tx) => {
+      await tx.drama.update({ where: { id }, data: { status, liked } });
+      if (status === WatchStatus.COMPLETED) await stampFirstCompletion(tx, id);
     });
     revalidatePath("/");
   });
@@ -172,13 +173,18 @@ export async function setSeasonStatus(dramaId: string, seasonNumber: number, sta
       const statuses = parseSeasonStatuses(drama.seasonStatuses, drama.watchedSeasons);
       if (status === null) delete statuses[seasonNumber];
       else statuses[seasonNumber] = status;
+      // Keep the first completion date; only an empty one is filled in.
+      const stampCompletion = status === "COMPLETED" && !drama.lastWatched;
       const result = await prisma.drama.updateMany({
-        where: { id: dramaId, removedAt: null, watchedSeasons: drama.watchedSeasons, seasonStatuses: drama.seasonStatuses ?? null },
+        where: {
+          id: dramaId, removedAt: null, watchedSeasons: drama.watchedSeasons, seasonStatuses: drama.seasonStatuses ?? null,
+          ...(stampCompletion && { lastWatched: null }),
+        },
         data: {
           seasonStatuses: JSON.stringify(statuses),
           watchedSeasons: serializeWatchedSeasons(Object.entries(statuses).filter(([, value]) => value === "COMPLETED").map(([number]) => Number(number))),
           status: seasonSummaryStatus(statuses),
-          lastWatched: status === "COMPLETED" ? todayDateOnly() : undefined,
+          lastWatched: stampCompletion ? todayDateOnly() : undefined,
         },
       });
       if (result.count) {

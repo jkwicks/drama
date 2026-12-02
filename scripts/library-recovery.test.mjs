@@ -36,6 +36,18 @@ function setup() {
       const row = db.prepare(`SELECT * FROM Drama WHERE "${key}" = ?`).get(where[key]);
       return row ? { ...row, liked: Boolean(row.liked) } : null;
     },
+    async findUniqueOrThrow(query) {
+      const found = await drama.findUnique(query);
+      if (!found) throw new Error('Missing title');
+      return found;
+    },
+    async updateMany({ where, data }) {
+      const conditions = Object.entries(where).map(([key, value]) => value === null ? [`"${key}" IS NULL`] : [`"${key}" = ?`, encode(value)]);
+      const entries = Object.entries(data).filter(([, value]) => value !== undefined);
+      const { changes } = db.prepare(`UPDATE Drama SET ${entries.map(([key]) => `"${key}" = ?`)} WHERE ${conditions.map(([sql]) => sql).join(' AND ')}`)
+        .run(...entries.map(([, value]) => encode(value)), ...conditions.filter(c => c.length === 2).map(([, value]) => value));
+      return { count: changes };
+    },
     async aggregate() { return { _max: { sortOrder: db.prepare('SELECT max(sortOrder) AS value FROM Drama').get().value } }; },
     async update({ where, data }) {
       if (!db.prepare('SELECT id FROM Drama WHERE id = ?').get(where.id)) throw new Error('Missing title');
@@ -263,5 +275,31 @@ test('Backfill skips titles already in the library and restores removed ones wit
   assert.equal(removed.sortOrder, 3, 'restored at the end of the queue');
   assert.equal(db.prepare(tracking).get('removed-dated').lastWatched, '2025-03-01T00:00:00.000Z');
   assert.equal(db.prepare('SELECT lastWatched FROM Drama WHERE tmdbId = 5').get().lastWatched, '2023-07-01T00:00:00.000Z');
+  db.close();
+});
+
+test('Completed → Watching → Completed keeps the first completion date, in every status action', async () => {
+  const { actions, db } = setup();
+  await actions.importLibrary(backup([row('a', 1), row('b', 2), { ...row('c', 3), watchedSeasons: null }]), 'skip');
+  await actions.setDramaStatus('a', 'WATCHING');
+  await actions.setDramaStatus('a', 'COMPLETED');
+  await actions.setDramaStatusAndLiked('b', 'WATCHING', true);
+  await actions.setDramaStatusAndLiked('b', 'COMPLETED', true);
+  await actions.setSeasonStatus('c', 1, 'WATCHING');
+  await actions.setSeasonStatus('c', 1, 'COMPLETED');
+  for (const id of ['a', 'b', 'c']) {
+    const saved = db.prepare(tracking).get(id);
+    assert.equal(saved.status, 'COMPLETED', id);
+    assert.equal(saved.lastWatched, '2026-01-01T00:00:00.000Z', id);
+  }
+  db.close();
+});
+
+test('Completing a title with no completion date records today as a date-only value', async () => {
+  const { actions, db } = setup();
+  await actions.importLibrary(backup([{ ...row('a', 1), status: 'WATCHING', lastWatched: null }, { ...row('b', 2), status: 'WATCHING', lastWatched: null, watchedSeasons: null }]), 'skip');
+  await actions.setDramaStatus('a', 'COMPLETED');
+  await actions.setSeasonStatus('b', 1, 'COMPLETED');
+  for (const id of ['a', 'b']) assert.match(db.prepare(tracking).get(id).lastWatched, /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
   db.close();
 });
