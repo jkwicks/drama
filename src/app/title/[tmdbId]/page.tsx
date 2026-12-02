@@ -17,6 +17,7 @@ import { SeasonCards } from "@/components/title/season-cards"
 import { CastRow } from "@/components/title/cast-row"
 import { SimilarRail } from "@/components/title/similar-rail"
 import { countryName } from "@/lib/regions"
+import { seasonStatesFromViewings } from "@/lib/progress-rules"
 import { ExternalLinks } from "@/components/person/external-links"
 
 function parseId(raw: string): number | null {
@@ -36,7 +37,10 @@ async function loadDetails(tmdbId: number): Promise<TitleDetails | null | undefi
 function loadLibrary(tmdbId: number) {
   return prisma.drama.findFirst({
     where: { tmdbId, removedAt: null },
-    include: { credits: { include: { person: true }, orderBy: { order: "asc" } } },
+    include: {
+      credits: { include: { person: true }, orderBy: { order: "asc" } },
+      viewings: { select: { id: true, seasonNumber: true, status: true, createdAt: true } },
+    },
   })
 }
 
@@ -158,7 +162,8 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
         </Section>
 
         <Section id="seasons" title="Seasons">
-          <SeasonCards seasons={seasons} fallbackPoster={hero.posterPath} title={hero.title} />
+          <SeasonCards seasons={seasons} fallbackPoster={hero.posterPath} title={hero.title}
+            library={library ? { dramaId: library.id, states: seasonStatesFromViewings(library.viewings) } : null} />
         </Section>
 
         <Section id="cast" title="Cast" hideTitle>

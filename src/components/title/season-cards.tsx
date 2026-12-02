@@ -1,8 +1,18 @@
 import type { TitleSeason } from "@/lib/title-details"
+import type { SeasonState } from "@/lib/progress-rules"
 import { PosterArt } from "@/components/media/poster-card"
+import { SeasonStatus } from "@/components/title/season-status"
 
-/** Season cards: poster, episode count and air year (Phase 4.3). Phase 5 adds status and progress. */
-export function SeasonCards({ seasons, fallbackPoster, title }: { seasons: TitleSeason[]; fallbackPoster: string | null; title: string }) {
+/**
+ * Season cards: poster, episode count and air year (Phase 4.3). For library
+ * titles each has its status menu (from the old details pop-up); Phase 5 adds progress and actions.
+ */
+export function SeasonCards({ seasons, fallbackPoster, title, library }: {
+  seasons: TitleSeason[]
+  fallbackPoster: string | null
+  title: string
+  library?: { dramaId: string; states: Record<number, SeasonState> } | null
+}) {
   if (!seasons.length) return <p className="text-sm text-muted-foreground">TMDB lists no seasons for this show yet.</p>
   return (
     <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-6">
@@ -17,6 +27,7 @@ export function SeasonCards({ seasons, fallbackPoster, title }: { seasons: Title
               {season.episodeCount ? `${season.episodeCount} episodes` : "Episodes not announced"}{season.airYear ? `, ${season.airYear}` : ""}
             </span>
           </div>
+          {library && <SeasonStatus dramaId={library.dramaId} seasonNumber={season.seasonNumber} name={season.name} current={library.states[season.seasonNumber] ?? null} />}
         </li>
       ))}
     </ul>
