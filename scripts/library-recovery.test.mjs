@@ -303,3 +303,16 @@ test('Completing a title with no completion date records today as a date-only va
   for (const id of ['a', 'b']) assert.match(db.prepare(tracking).get(id).lastWatched, /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
   db.close();
 });
+
+test('Clearing the only season of a Completed show keeps it Completed', async () => {
+  const { actions, db } = setup();
+  await actions.importLibrary(backup([{ ...row('a', 1), watchedSeasons: null }, { ...row('b', 2), status: 'DROPPED', watchedSeasons: null }]), 'skip');
+  await actions.setSeasonStatus('a', 1, 'COMPLETED');
+  assert.deepEqual(normalize(await actions.setSeasonStatus('a', 1, null)), {});
+  assert.deepEqual(db.prepare('SELECT status, watchedSeasons, seasonStatuses, lastWatched FROM Drama WHERE id = ?').get('a'),
+    { status: 'COMPLETED', watchedSeasons: null, seasonStatuses: '{}', lastWatched: '2026-01-01T00:00:00.000Z' });
+  await actions.setSeasonWatched('b', 1, true);
+  await actions.setSeasonWatched('b', 1, false);
+  assert.equal(db.prepare('SELECT status FROM Drama WHERE id = ?').get('b').status, 'COMPLETED', 'setting a season is an explicit change; clearing it changes nothing more');
+  db.close();
+});

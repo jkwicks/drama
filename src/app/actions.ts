@@ -183,7 +183,8 @@ export async function setSeasonStatus(dramaId: string, seasonNumber: number, sta
         data: {
           seasonStatuses: JSON.stringify(statuses),
           watchedSeasons: serializeWatchedSeasons(Object.entries(statuses).filter(([, value]) => value === "COMPLETED").map(([number]) => Number(number))),
-          status: seasonSummaryStatus(statuses),
+          // With no season entries left there is nothing to summarise: keep the show's status.
+          ...(Object.keys(statuses).length > 0 && { status: seasonSummaryStatus(statuses) }),
           lastWatched: stampCompletion ? todayDateOnly() : undefined,
         },
       });
