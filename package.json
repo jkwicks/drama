@@ -10,7 +10,8 @@
     "server:start": "scripts/server.sh start",
     "server:stop": "scripts/server.sh stop",
     "server:restart": "scripts/server.sh restart",
-    "server:status": "scripts/server.sh status"
+    "server:status": "scripts/server.sh status",
+    "db:backup": "scripts/backup-db.sh"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
