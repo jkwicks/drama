@@ -6,6 +6,7 @@ import Image from "next/image"
 import { CheckIcon, ClapperboardIcon, Loader2Icon, PlusIcon } from "lucide-react"
 
 import { addDramaFromTmdb } from "@/app/actions"
+import { unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
 import { COUNTRY_LABELS } from "@/lib/labels"
 import type { DramaSuggestion } from "@/lib/tmdb"
@@ -71,10 +72,10 @@ export function QuickAddModal() {
     setPendingId(suggestion.tmdbId)
     feedback.clear()
     try {
-      await addDramaFromTmdb(suggestion, status, undefined, status === WatchStatus.PLAN_TO_WATCH && topOfQueue)
+      unwrap(await addDramaFromTmdb(suggestion, status, undefined, status === WatchStatus.PLAN_TO_WATCH && topOfQueue))
       setAddedIds((prev) => new Set(prev).add(suggestion.tmdbId))
-    } catch {
-      feedback.fail(() => handleAdd(suggestion, status))
+    } catch (error) {
+      feedback.fail(() => handleAdd(suggestion, status), error)
     } finally {
       setPendingId(null)
     }

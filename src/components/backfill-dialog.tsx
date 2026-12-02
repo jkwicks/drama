@@ -10,6 +10,7 @@ import {
 } from "lucide-react"
 
 import { bulkCommitBackfill } from "@/app/actions"
+import { errorMessage, unwrap } from "@/lib/action-result"
 import { COUNTRY_LABELS } from "@/lib/labels"
 import type { DramaSuggestion } from "@/lib/tmdb"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
@@ -122,7 +123,7 @@ function SearchTab() {
     setError(null)
     try {
       const id = String(item.tmdbId)
-      const result = await bulkCommitBackfill([{ id, suggestion: item, month, year }])
+      const result = unwrap(await bulkCommitBackfill([{ id, suggestion: item, month, year }]))
       if (!result.successfulIds.includes(id)) {
         setError("Couldn’t add this title. Your date is saved; try Confirm again.")
         return
@@ -131,8 +132,8 @@ function SearchTab() {
       setActiveId(null)
       setMonth(null)
       setYear(null)
-    } catch {
-      setError("Couldn’t add this title. Try Confirm again.")
+    } catch (error) {
+      setError(`${errorMessage(error)} Try Confirm again.`)
     } finally {
       setPendingId(null)
     }
@@ -329,14 +330,14 @@ function PasteListTab() {
     setCommitting(true)
     setSummary(null)
     try {
-      const result = await bulkCommitBackfill(
+      const result = unwrap(await bulkCommitBackfill(
         entries.map((e) => ({
           id: e.group.id,
           suggestion: e.suggestion,
           month: e.group.month,
           year: e.group.year,
         }))
-      )
+      ))
       const successfulIds = new Set(result.successfulIds)
       const failedIds = new Set(result.failedIds)
       setGroups((prev) =>
@@ -348,8 +349,8 @@ function PasteListTab() {
       setSummary(
         `Added ${result.committed} of ${entries.length}${result.failed ? ` (${result.failed} failed)` : ""}.`
       )
-    } catch {
-      setSummary("Couldn’t confirm the additions. Your selections and dates are saved; retry the selected entries.")
+    } catch (error) {
+      setSummary(`${errorMessage(error)} Your selections and dates are saved; retry the selected entries.`)
     } finally {
       setCommitting(false)
     }

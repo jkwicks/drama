@@ -18,7 +18,7 @@ function load(file, dependencies) {
       return dependencies[name];
     },
     process: { env: { NODE_ENV: 'test' } },
-    console: { warn() {} },
+    console: { warn() {}, error() {} },
     setTimeout: (callback) => callback(),
     Date,
   }, { filename: file });
@@ -41,15 +41,16 @@ test('Backfill reports entry IDs independently, continues after failure, and ret
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': {},
     '@/generated/prisma/enums': { WatchStatus: { COMPLETED: 'COMPLETED' } },
+    '@/lib/action-result': load('src/lib/action-result.ts', {}),
   });
   const entries = [1, 2, 3].map(tmdbId => ({ id: `row-${tmdbId}`, suggestion: { tmdbId, title: `Show ${tmdbId}`, originalTitle: null, posterPath: null, releaseYear: null, country: 'KR' }, month: 1, year: 2020 }));
-  const result = await actions.bulkCommitBackfill(entries);
+  const { data: result } = await actions.bulkCommitBackfill(entries);
   assert.deepEqual(Array.from(result.successfulIds), ['row-1', 'row-3']);
   assert.deepEqual(Array.from(result.failedIds), ['row-2']);
   assert.equal(result.committed, 2);
   assert.equal(result.failed, 1);
   fail = false;
-  const retry = await actions.bulkCommitBackfill(entries.filter(e => result.failedIds.includes(e.id)));
+  const { data: retry } = await actions.bulkCommitBackfill(entries.filter(e => result.failedIds.includes(e.id)));
   assert.deepEqual(Array.from(retry.successfulIds), ['row-2']);
   assert.deepEqual(writes, [1, 3, 2]);
 });

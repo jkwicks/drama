@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 
 import { addDramaFromTmdb, setDramaStatusAndLiked } from "@/app/actions"
+import { unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
 import type { CatalogItem } from "@/lib/catalog"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
@@ -66,9 +67,9 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
     feedback.clear()
     try {
       if (dramaId) {
-        await setDramaStatusAndLiked(dramaId, status, liked)
+        unwrap(await setDramaStatusAndLiked(dramaId, status, liked))
       } else {
-        const id = await addDramaFromTmdb(
+        const id = unwrap(await addDramaFromTmdb(
           {
             tmdbId: item.tmdbId,
             title: item.title,
@@ -79,12 +80,12 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
           },
           status,
           liked,
-        )
+        ))
         setDramaId(id)
       }
       setActiveAction(action)
-    } catch {
-      feedback.fail(() => handleToggle(action))
+    } catch (error) {
+      feedback.fail(() => handleToggle(action), error)
     } finally {
       setPendingAction(null)
     }

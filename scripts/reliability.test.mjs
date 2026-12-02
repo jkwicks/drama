@@ -12,7 +12,7 @@ function load(file, dependencies, globals = {}) {
     exports, require(name) {
       if (!(name in dependencies)) throw new Error(`Unexpected dependency: ${name}`);
       return dependencies[name];
-    }, process: { env: { NODE_ENV: 'test' } }, console: { warn() {} }, Date,
+    }, process: { env: { NODE_ENV: 'test' } }, console: { warn() {}, error() {} }, Date,
     setTimeout, clearTimeout, ...globals,
   }, { filename: file });
   return exports;
@@ -23,6 +23,8 @@ const status = { PLAN_TO_WATCH: 'PLAN_TO_WATCH', COMPLETED: 'COMPLETED', WATCHIN
 const suggestion = { tmdbId: 1, title: 'Show', originalTitle: null, posterPath: null, releaseYear: null, country: 'KR' };
 const seasons = load('src/lib/watched-seasons.ts', {});
 const services = load('src/lib/services.ts', {});
+const actionResult = load('src/lib/action-result.ts', {});
+const rejected = async call => { const result = await call(); assert.equal(result.ok, false, 'expected { ok: false }'); return result.error; };
 function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) {
   return load('src/app/actions.ts', {
     'next/cache': { revalidatePath() {} }, 'next/headers': {},
@@ -31,6 +33,7 @@ function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) 
     '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': {},
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasons, '@/generated/prisma/enums': { WatchStatus: status },
+    '@/lib/action-result': actionResult,
   });
 }
 
@@ -65,7 +68,7 @@ test('Invalid action payloads fail before any write or enrichment', async () => 
     () => api.addDramaFromTmdb({ ...suggestion, country: 'invalid' }, status.COMPLETED),
     () => api.addDramaFromTmdb({ ...suggestion, title: '' }, status.COMPLETED),
     () => api.addDramaFromTmdb(suggestion, status.WATCHING),
-  ]) await assert.rejects(call);
+  ]) await rejected(call);
   assert.equal(writes, 0);
 });
 
@@ -75,7 +78,7 @@ test('Add requires successful enrichment and leaves the database untouched on ou
     assert.equal(options.strict, true);
     throw new Error('Outage');
   });
-  await assert.rejects(() => api.addDramaFromTmdb(suggestion, status.PLAN_TO_WATCH));
+  assert.match(await rejected(() => api.addDramaFromTmdb(suggestion, status.PLAN_TO_WATCH)), /TMDB/);
   assert.equal(writes, 0);
 });
 
@@ -224,7 +227,7 @@ test('Quick Add ignores out-of-order and closed-dialog search responses, includi
     'lucide-react': elements(['CheckIcon', 'ClapperboardIcon', 'Loader2Icon', 'PlusIcon']),
     '@/components/mutation-feedback': { useMutationFeedback: () => ({ clear() {}, fail() {}, message: null }) },
     '@/app/actions': {}, '@/generated/prisma/enums': { WatchStatus: status },
-    '@/lib/labels': { COUNTRY_LABELS: { KR: 'Korean' } }, '@/lib/tmdb-image': {},
+    '@/lib/labels': { COUNTRY_LABELS: { KR: 'Korean' } }, '@/lib/tmdb-image': {}, '@/lib/action-result': actionResult,
     '@/components/ui/button': elements(['Button']), '@/components/ui/input': elements(['Input']),
     '@/components/ui/dialog': elements(['Dialog', 'DialogContent', 'DialogHeader', 'DialogTitle', 'DialogTrigger']),
   }, {
@@ -308,6 +311,20 @@ test('Season planning retains watched history and completion date; unplanning an
   assert.deepEqual(JSON.parse(record.seasonStatuses), { 1: 'COMPLETED' });
   await api.setSeasonStatus('show', 2, 'DROPPED');
   assert.equal(JSON.parse(record.seasonStatuses)[2], 'DROPPED');
-  await assert.rejects(() => api.setSeasonStatus('show', 0, 'COMPLETED'));
-  await assert.rejects(() => api.setSeasonStatus('show', 2, 'INVALID'));
+  await rejected(() => api.setSeasonStatus('show', 0, 'COMPLETED'));
+  await rejected(() => api.setSeasonStatus('show', 2, 'INVALID'));
+});
+
+test('Unexpected action failures are logged and reported generically; known database errors are explained', async () => {
+  const logged = [];
+  const api = load('src/lib/action-result.ts', {}, { console: { error: (...args) => logged.push(args) } });
+  assert.deepEqual({ ...await api.runAction('x', async () => 5) }, { ok: true, data: 5 });
+  assert.deepEqual({ ...await api.runAction('x', async () => { throw new api.ActionError('Readable reason'); }) }, { ok: false, error: 'Readable reason' });
+  const secret = await api.runAction('x', async () => { throw new Error('SQLITE internal detail'); });
+  assert.equal(secret.error, api.GENERIC_ACTION_ERROR);
+  assert.equal(logged.length, 1);
+  const missing = await api.runAction('x', async () => { throw Object.assign(new Error('gone'), { code: 'P2025' }); });
+  assert.match(missing.error, /no longer in your library/);
+  assert.throws(() => api.unwrap({ ok: false, error: 'Shown' }), error => api.errorMessage(error) === 'Shown');
+  assert.equal(api.errorMessage(new TypeError('Failed to fetch')), api.UNREACHABLE_ERROR);
 });

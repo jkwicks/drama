@@ -11,6 +11,7 @@ import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/
 import type { Drama } from "@/generated/prisma/client"
 import { WatchStatus } from "@/generated/prisma/enums"
 import { moveDramaToTopOfQueue, setDramaLiked, setDramaRating, setDramaStatus } from "@/app/actions"
+import { unwrap, type ActionResult } from "@/lib/action-result"
 import { parseSeasonStatuses } from "@/lib/watched-seasons"
 import { STATUS_LABELS } from "@/lib/labels"
 import { estimateCompletion } from "@/lib/airing-estimate"
@@ -69,12 +70,12 @@ export function DramaCard({
   const [pending, startTransition] = useTransition()
   const [imageFailed, setImageFailed] = React.useState(false)
 
-  function mutate(patch: Partial<Drama>, action: () => Promise<void>) {
+  function mutate(patch: Partial<Drama>, action: () => Promise<ActionResult<unknown>>) {
     feedback.clear()
     startTransition(async () => {
       applyOptimistic(patch)
-      try { await action() }
-      catch { feedback.fail(() => mutate(patch, action)) }
+      try { unwrap(await action()) }
+      catch (error) { feedback.fail(() => mutate(patch, action), error) }
     })
   }
   function handleStatusChange(status: WatchStatus | null) {

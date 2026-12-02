@@ -3,6 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { saveStreamingPreferences } from "@/app/actions"
+import { errorMessage, unwrap } from "@/lib/action-result"
 import { groupStreamingProviders, subscriptionProviderIds } from "@/lib/services"
 import type { StreamingPreferences } from "@/lib/streaming-preferences"
 import { Button } from "@/components/ui/button"
@@ -47,11 +48,11 @@ export function StreamingSettings({ preferences }: { preferences: StreamingPrefe
     setSaving(true)
     setError(null)
     try {
-      await saveStreamingPreferences({ region, providerIds: ids })
+      unwrap(await saveStreamingPreferences({ region, providerIds: ids }))
       setOpen(false)
       router.refresh()
       window.dispatchEvent(new Event("streaming-preferences-changed"))
-    } catch { setError("Couldn’t save preferences. Your selections are kept; retry Save.") }
+    } catch (error) { setError(`${errorMessage(error)} Your selections are kept; retry Save.`) }
     finally { setSaving(false) }
   }
 

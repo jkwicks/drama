@@ -6,6 +6,7 @@ import Image from "next/image"
 import { CalendarIcon, CheckIcon, ClapperboardIcon, Loader2Icon } from "lucide-react"
 
 import { addDramaFromTmdb } from "@/app/actions"
+import { unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
 import type { DiscoverItem } from "@/lib/discover"
 import { formatEstimatedDate } from "@/lib/date"
@@ -32,10 +33,10 @@ export function UpcomingCard({ item }: { item: DiscoverItem }) {
     setPending(true)
     feedback.clear()
     try {
-      await addDramaFromTmdb(item, WatchStatus.PLAN_TO_WATCH)
+      unwrap(await addDramaFromTmdb(item, WatchStatus.PLAN_TO_WATCH))
       setAdded(true)
-    } catch {
-      feedback.fail(() => handleAdd())
+    } catch (error) {
+      feedback.fail(() => handleAdd(), error)
     } finally {
       setPending(false)
     }

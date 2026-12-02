@@ -1,6 +1,7 @@
 "use client"
 import * as React from "react"
 import { refreshLibrary, getRefreshTitles } from "@/app/actions"
+import { errorMessage, unwrap } from "@/lib/action-result"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 
@@ -17,7 +18,7 @@ export function RefreshLibraryDialog() {
     if (runningRef.current) return
     runningRef.current = true; setRunning(true); setMessage("")
     try {
-      const titles = retry ? failures : await getRefreshTitles()
+      const titles = retry ? failures : unwrap(await getRefreshTitles())
       setProgress({ done: 0, total: titles.length, updated: 0 }); setFailures([])
       const failed: typeof failures = []
       let updated = 0
@@ -25,12 +26,12 @@ export function RefreshLibraryDialog() {
         if (!mounted.current) break
         const title = titles[i]
         setMessage(`Refreshing ${title.title}…`)
-        try { const result = await refreshLibrary([title.id]); updated += result.updated; failed.push(...result.failures) }
+        try { const result = unwrap(await refreshLibrary([title.id])); updated += result.updated; failed.push(...result.failures) }
         catch { failed.push(title) }
         setFailures([...failed]); setProgress({ done: i + 1, total: titles.length, updated })
       }
       setMessage(`Refreshed ${updated} of ${titles.length} titles. ${failed.length ? "Failed titles retained their previous data." : "Refresh complete."}`)
-    } catch { setMessage("Couldn’t load the library. Please retry.") }
+    } catch (error) { setMessage(errorMessage(error)) }
     finally { runningRef.current = false; setRunning(false) }
   }
   return <Dialog open={open} onOpenChange={setOpen}>

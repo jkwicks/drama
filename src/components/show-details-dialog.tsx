@@ -9,6 +9,7 @@ import Image from "next/image"
 import { ClapperboardIcon, Loader2Icon, StarIcon } from "lucide-react"
 
 import { addDramaFromTmdb, setDramaStatus, setSeasonStatus } from "@/app/actions"
+import { unwrap } from "@/lib/action-result"
 import type { ShowDetailsResponse } from "@/app/api/tmdb/show/[tmdbId]/route"
 import { WatchStatus } from "@/generated/prisma/enums"
 import { COUNTRY_LABELS } from "@/lib/labels"
@@ -79,9 +80,9 @@ export function ShowDetailsDialog({
     startTransition(async () => {
       applyOptimisticSeason({ seasonNumber, status })
       try {
-        const saved = await setSeasonStatus(dramaId, seasonNumber, status)
+        const saved = unwrap(await setSeasonStatus(dramaId, seasonNumber, status))
         setData(prev => prev?.library ? { ...prev, library: { ...prev.library, seasonStatuses: saved } } : prev)
-      } catch { feedback.fail(() => handleSeasonStatus(seasonNumber, status)) }
+      } catch (error) { feedback.fail(() => handleSeasonStatus(seasonNumber, status), error) }
     })
   }
 
@@ -95,15 +96,15 @@ export function ShowDetailsDialog({
           const next = details.seasons.find(season => seasonStatuses[season.seasonNumber] === "PLAN_TO_WATCH")
             ?? details.seasons.find(season => !seasonStatuses[season.seasonNumber])
           if (next) {
-            const saved = await setSeasonStatus(data.library.id, next.seasonNumber, "WATCHING")
+            const saved = unwrap(await setSeasonStatus(data.library.id, next.seasonNumber, "WATCHING"))
             setData(prev => prev?.library ? { ...prev, library: { ...prev.library, seasonStatuses: saved } } : prev)
-          } else await setDramaStatus(data.library.id, WatchStatus.WATCHING)
+          } else unwrap(await setDramaStatus(data.library.id, WatchStatus.WATCHING))
         }
         else {
-          const id = await addDramaFromTmdb({ tmdbId, title: details.title, originalTitle: null, posterPath: details.posterPath, releaseYear: details.releaseYear, country: fallback.country }, WatchStatus.PLAN_TO_WATCH)
+          const id = unwrap(await addDramaFromTmdb({ tmdbId, title: details.title, originalTitle: null, posterPath: details.posterPath, releaseYear: details.releaseYear, country: fallback.country }, WatchStatus.PLAN_TO_WATCH))
           setData(previous => previous ? { ...previous, library: { id, watchedSeasons: [], seasonStatuses: {} } } : previous)
         }
-      } catch { feedback.fail(handleLibraryAction) }
+      } catch (error) { feedback.fail(handleLibraryAction, error) }
     })
   }
 

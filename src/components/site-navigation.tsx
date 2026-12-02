@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation"
 import { QuickAddModal } from "@/components/quick-add-modal"
 import { Button } from "@/components/ui/button"
 import { restoreDrama } from "@/app/actions"
+import { unwrap } from "@/lib/action-result"
 
 export function SiteNavigation() {
   const pathname = usePathname()
@@ -27,6 +28,6 @@ export function SiteNavigation() {
       }} aria-current={pathname === href ? "page" : undefined} className="flex min-h-11 items-center rounded-lg px-3 text-sm hover:bg-muted aria-[current=page]:bg-muted">{label}</Link>)}
       <div className="ml-auto"><QuickAddModal /></div>
     </nav>
-    {removed && <div role="status" className="flex items-center gap-3 text-sm">{error ? "Restore failed. Please retry." : "Title removed."}<Button variant="outline" onClick={async () => { try { await restoreDrama(removed); setRemoved(null) } catch { setError(true) } }}>Undo</Button><Button variant="ghost" onClick={() => setRemoved(null)}>Dismiss</Button></div>}
+    {removed && <div role="status" className="flex items-center gap-3 text-sm">{error ? "Restore failed. Please retry." : "Title removed."}<Button variant="outline" onClick={async () => { try { unwrap(await restoreDrama(removed)); setRemoved(null) } catch { setError(true) } }}>Undo</Button><Button variant="ghost" onClick={() => setRemoved(null)}>Dismiss</Button></div>}
   </div>
 }

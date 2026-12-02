@@ -14,6 +14,7 @@ import {
 } from "lucide-react"
 
 import { addDramaFromTmdb } from "@/app/actions"
+import { unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
 import type { Recommendation } from "@/lib/recommender"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
@@ -73,10 +74,10 @@ export function RecommendNextDialog() {
     setPendingId(current.tmdbId)
     feedback.clear()
     try {
-      await addDramaFromTmdb(current, WatchStatus.PLAN_TO_WATCH)
+      unwrap(await addDramaFromTmdb(current, WatchStatus.PLAN_TO_WATCH))
       setAddedIds((prev) => new Set(prev).add(current.tmdbId))
-    } catch {
-      feedback.fail(() => handleAdd())
+    } catch (error) {
+      feedback.fail(() => handleAdd(), error)
     } finally {
       setPendingId(null)
     }

@@ -42,6 +42,8 @@ function setup() {
   } };
   const seasonHelpers = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/watched-seasons.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: seasonHelpers });
+  const actionResult = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/action-result.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: actionResult, console: { error() {} } });
   const dependencies = {
     'next/headers': {}, 'next/cache': { revalidatePath() {} },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU' }) },
@@ -49,13 +51,20 @@ function setup() {
     '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => ({ ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }) },
     '@/lib/date': {}, '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasonHelpers, '@/generated/prisma/enums': { WatchStatus: statuses },
+    '@/lib/action-result': actionResult,
   };
-  const exports = {};
+  const raw = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/app/actions.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
-    exports, require: name => { if (!(name in dependencies)) throw new Error(`Unexpected dependency ${name}`); return dependencies[name]; },
+    exports: raw, require: name => { if (!(name in dependencies)) throw new Error(`Unexpected dependency ${name}`); return dependencies[name]; },
     Date, console, setTimeout, Buffer,
   });
-  return { actions: exports, db, failWrites() { failAfterCreate = true; } };
+  // Successful calls resolve to their data; failures reject with the user-facing message.
+  const actions = Object.fromEntries(Object.entries(raw).map(([name, action]) => [name, async (...args) => {
+    const result = await action(...args);
+    if (!result.ok) throw new Error(result.error);
+    return result.data;
+  }]));
+  return { actions, raw, db, failWrites() { failAfterCreate = true; } };
 }
 const row = (id, tmdbId) => ({ id, tmdbId, title: `Title ${id}`, country: 'KR', status: 'COMPLETED', liked: true, rating: 9, lastWatched: '2026-01-01T00:00:00.000Z', watchedSeasons: '1,2', sortOrder: 0 });
 const backup = dramas => JSON.stringify({ version: 1, dramas });
@@ -158,5 +167,17 @@ test('Season status migration preserves existing completed seasons and show trac
   const before = db.prepare('SELECT * FROM Drama').get();
   db.exec(readFileSync('prisma/migrations/20261006000000_add_season_statuses/migration.sql', 'utf8'));
   assert.deepEqual(db.prepare('SELECT * FROM Drama').get(), { ...before, seasonStatuses: null });
+  db.close();
+});
+
+test('A bad backup row is reported by number and title, with nothing written', async () => {
+  const { raw, db } = setup();
+  const result = await raw.importLibrary(backup([row('a', 1), { ...row('b', 2), lastWatched: 'yesterday' }]), 'skip');
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'Backup row 2 (“Title b”): invalid date in lastWatched');
+  assert.equal(db.prepare('SELECT count(*) AS count FROM Drama').get().count, 0);
+  assert.deepEqual(normalize(await raw.importLibrary('{not json', 'skip')), { ok: false, error: 'The backup file isn’t valid JSON.' });
+  const seasons = await raw.importLibrary(backup([{ ...row('c', 3), seasonStatuses: '{oops' }]), 'skip');
+  assert.equal(seasons.error, 'Backup row 1 (“Title c”): seasonStatuses isn’t valid JSON');
   db.close();
 });

@@ -28,6 +28,7 @@ import { CSS } from "@dnd-kit/utilities"
 import type { Drama } from "@/generated/prisma/client"
 
 import { reorderPlanToWatch } from "@/app/actions"
+import { unwrap } from "@/lib/action-result"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { DramaCard } from "@/components/drama-card"
@@ -112,8 +113,8 @@ function PlanToWatchGrid({ dramas }: { dramas: Drama[] }) {
     feedback.clear()
     setOrder(next)
     startTransition(async () => {
-      try { await reorderPlanToWatch(next) }
-      catch { setOrder(previous); feedback.fail(() => saveOrder(next, previous)) }
+      try { unwrap(await reorderPlanToWatch(next)) }
+      catch (error) { setOrder(previous); feedback.fail(() => saveOrder(next, previous), error) }
     })
   }
 

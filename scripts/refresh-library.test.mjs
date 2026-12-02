@@ -18,7 +18,7 @@ function load(file, dependencies) {
       return dependencies[name];
     },
     process: { env: { NODE_ENV: 'test' } },
-    console: { warn() {} },
+    console: { warn() {}, error() {} },
     setTimeout: (callback) => callback(),
     Date,
   }, { filename: file });
@@ -56,8 +56,9 @@ async function scenario(failingEndpoint, status = 'PLAN_TO_WATCH', failDatabase 
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': {},
     '@/generated/prisma/enums': { WatchStatus: { WATCHING: 'WATCHING' } },
+    '@/lib/action-result': load('src/lib/action-result.ts', {}),
   });
-  const result = await actions.refreshLibrary();
+  const { data: result } = await actions.refreshLibrary();
   assert.equal(revalidated, true);
   return { rows, before, result, tmdb };
 }
