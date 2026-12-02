@@ -195,3 +195,69 @@ Do this after 4.3, 4.5 and 4.6, which build the screens it changes. It can go be
   - their title pages list Viki under "Probably available (US listing)", not with the Australian services;
   - the Library's Viki toggle shows the same count;
   - the Browse Viki toggle returns K-dramas and C-dramas.
+
+## Progress
+
+- [x] 4.1 Design tokens and shared components (`976399c`)
+- [x] 4.2 App shell, Settings and manifest (`de79cb1`)
+- [x] 4.3 Title page `/title/[tmdbId]` (`1138a64`)
+- [x] 4.4 Home page of rails (`ae4af19`)
+- [x] 4.5 Browse (`356f4f4`)
+- [x] 4.6 Library `/library` (`474f8c2`)
+- [x] 4.7 Search (`705a8d3`)
+- [x] 4.8 Actor pages `/person/[id]` (`3b1ff77`)
+- [x] 4.10 Viki and iQIYI from US listings (`0f94365`)
+- [x] 4.9 Remove what the new screens replace (`e8ca6eb`, season status kept `2a8146f`)
+- [ ] Deploy (one migration) and the manual checks (above)
+
+## Session notes
+
+### 3 December 2026
+
+Branch `v2/phase-4`, based on `main` at `d5cd903` (Phases 0–3). Not merged. `npm run verify` passes: 147 tests, lint, tsc, `prisma validate` and the build. The live `dev.db` was only ever read (copied with SQLite's backup API, read-only); every migration, refresh and click-through ran against copies.
+
+**Owner's decisions (3 Dec 2026)**
+1. **Visual direction:** refine the current look. Dark slate surfaces, violet for Korean titles and primary actions, rose for Chinese titles, amber for ratings and "Yours"; Geist for text and Barlow Condensed for titles.
+2. **Browse with Viki/iQIYI plus Australian services:** run both discover queries and merge each page in the sort order (order across pages is approximate).
+3. **Wikidata User-Agent:** `MyDramas/1.0 (personal non-commercial app; drama tracker)`, no contact details.
+4. **Backfill:** in the Library's "⋯" menu ("Add titles you've watched…").
+
+**Order:** 4.1 → 4.2 → 4.3 → 4.4 → 4.5 → 4.6 → 4.7 → 4.8 → 4.10 → 4.9, as the plan allows.
+
+**Done**
+- **4.1:** tokens in `globals.css` (surfaces, accents, type scale, motion; `prefers-reduced-motion` turns motion off). Inputs are 44px everywhere, not just on phones. `src/components/media/`: `PosterCard`, `BackdropCard`, `Rail`, `ProviderLogo`/`ProviderBar`, `FilterChips`/`FilterDrawer` (Base UI drawer, bottom sheet on phones, side panel from 768px), `ActionBar`, `RatingControl` (a 5 × 2 grid of numbers in a popover) and, in 4.5, `QuickAdd`.
+- **4.2:** desktop top bar and phone tab bar; the region strip is gone. `/settings` with My services (the old dialog's picker as tiles), Advanced (region, Backup & recovery, Refresh library) and About. TMDB credit with the official logo (`public/tmdb-logo.svg`) and the JustWatch credit in the footer and on Settings. `app/manifest.ts` with icons drawn by `ImageResponse`. A minimal shared toast (`src/components/toast.tsx`) now carries "Removed … · Undo".
+- **4.3:** title pages as planned. Where to watch and Similar stream separately; a library title still renders from the database if TMDB fails. Cards everywhere link to the title page.
+- **4.4:** Home rails in the planned order; TMDB rails cached an hour and shown as "Couldn't load this row · Retry" on failure. Checked with `TMDB_FAULT_RATE=1 TMDB_FAULT_PATH='^/discover/tv'`: Home returned 200, the five TMDB rails showed Retry, the database rails rendered. Due for a rewatch is hidden on the real library today: no liked Completed title finished more than six months ago (all dates are from the 25 Aug 2026 import).
+- **4.5:** Browse as planned, rendered on the server from the URL. Checked: `?services=8&origin=KR&page=2` reloads to the same 40 cards; opening a title and going Back restored the list and the exact scroll position (2600px).
+- **4.6:** Library as planned. Reordering no longer depends on other shows' planned seasons.
+- **4.7:** `/search` as planned, also server-rendered.
+- **4.8:** actor pages, `PersonCache`, Wikidata link-outs on actor and title pages, "Show in my library" (`/library?person=`). Checked: an uncached actor's first byte (header, In your library) at 0.16 s, the rest at 1.15 s; second visit 0.01 s. Park Seo-jun's MyDramaList and AsianWiki IDs were stored on his `Person` row. The server log shows no requests to either site.
+- **4.10:** as planned. Checked on a copy after "Refresh all titles" (328 of 328, no failures): 157 titles on Viki and 5 on iQIYI (the plan's 2 Dec counts); the Library's Viki toggle shows 157; a Viki title lists it under "Probably available (US listing)"; Browse with Netflix + Viki merges both.
+- **4.9:** removed the details pop-up, Quick Add, the Discover, Suggest next, Recommend next and Rewatch dialogs, the star rating, the like toggle, `/api/tmdb/show`, `/api/recommendations`, `/api/streaming`, and unused UI primitives.
+- **Click-through on a copy** (scripted): add to Watchlist from a title page, like, rate 8, Watched (records a viewing, keeps the like), Remove, Undo: all passed. Setting S2 of A Shop for Killers to Watching from its title page recorded the viewing and made the show Watching.
+- **Layout checks** in headless Chrome with device emulation: no horizontal scroll at 375, 768 and 1280px on Home, Library, Browse, Search, Settings, a title page, an actor page and Upcoming. The filter drawer opens as a bottom sheet at 375px and a side panel at 1280px. Controls flagged under 44px were fixed, except inline text links in sentences (e.g. "JustWatch") and the "Hide titles in my library" checkbox, whose whole 44px label is the target. Touch, swipe and real-device behaviour still need the manual checks.
+- **Docs:** ARCHITECTURE, README and `data-sources-and-terms.md` updated (endpoints, credits now shown, Wikidata in use, P4983 verified, US listings, new caches, the new font and the TMDB logo, a review-log row).
+
+**Deviations from the plan**
+- **Caching:** `unstable_cache`, not `"use cache"`. The bundled docs tie `"use cache"` to `cacheComponents: true`, which would change how every page renders.
+- **Browse and Search render on the server from the URL** instead of fetching in the browser. That is what makes Back restore results and scroll position without workarounds.
+- **Done early:** the Library moved to `/library` in 4.2, so the new navigation had somewhere to go; `/search` forwarded to Browse until 4.7. `StreamingSettings` and the old navigation were removed in 4.2, when they were replaced.
+- **Season status kept:** the details pop-up's per-season status menus moved to the title page's season cards for library titles, so nothing was lost before Phase 5.3 adds season actions.
+- **Library cards:** the status dropdown, like and rating buttons on each card are replaced by a "⋯" menu (status, move to top of queue, edit / remove). Like and rating are on the title page.
+- **Browse filters:** origin chips are multi-select (Korean, Mainland China, Taiwan, Hong Kong; none = all four). "Dramas / All formats" is one "All formats" chip. The old "Not available" tab is "Not on my services" in the drawer. Old `?country=`, `?sort=rating|year` and `?availability=` links still work.
+- **Rail titles:** "Popular dramas on Netflix" (shorter than "Popular K-dramas / C-dramas on …"). The top two services are the ones carrying the most library titles.
+- **Removed with no direct replacement:** Discover's per-browser dismissals and Suggest next's random pick (Up next in your queue covers it).
+- **`TMDB_FAULT_PATH`** added for the "one rail fails" check.
+- **Wikidata IDs** are stored on `Person` rows only for people already in your library's cast (the TMDB refresh doesn't create `Person` rows); others are cached for a week.
+- **Upcoming** got the new page heading instead of its back arrow; otherwise unchanged.
+- **Generated types:** `next typegen` regenerated `.next/types` and `.next-verify/types` (types only; the running service's build wasn't touched), and the stale `.next/dev/types` from 2 Dec was deleted so `tsc` didn't fail on removed routes. `next dev` recreates it.
+
+**Open items**
+1. **Deploy** with `npm run deploy` (it backs up first). It applies one additive migration, `20261202231150_person_cache_and_links` (tested on a copy only). Until then the dev server on port 3001, which uses the live `dev.db`, fails on this branch's code.
+2. **After deploying**, run Settings › Advanced › Refresh library → "Refresh all titles" so every title gets its Viki/iQIYI US entries (or let the background refresh catch up over about 17 visits). The live library had no saved services row on 3 Dec, so the new defaults (including Viki and iQIYI) apply without ticking anything; if you save services before deploying, tick both.
+3. **Manual checks** above, on a phone and desktop. In particular: the filter drawer as a bottom sheet, rail swiping, reorder by touch, and adding to the home screen.
+4. **`data-sources-and-terms.md`:** the "Action due" note still says titles were last synced Aug–Oct 2026, but Phase 3's notes record "Refresh all titles" on 2 Dec. Update it at the next review. Still unverified: the JustWatch wording, Wikimedia's User-Agent policy and Wikidata licence pages, and the MyDramaList/AsianWiki terms.
+5. **Phase 5:** +1 episode on `BackdropCard` and Watching cards, the Watching season picker in `ActionBar` and Search, Undo for episodes in the toast, card menu items, and the History tab.
+6. **Fonts in this sandbox:** a background `next dev` couldn't reach Google Fonts and fell back to system fonts; every `next build` downloaded them. Not an app problem, but check the titles use the condensed face after deploying.
+7. Tick Phase 4 in the plans `README.md` once the manual checks pass.
