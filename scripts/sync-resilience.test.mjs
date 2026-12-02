@@ -56,7 +56,7 @@ test('Catalog: the availability filter keeps titles whose availability is unknow
 function tmdbWith(failing) {
   return load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}),
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
     '@/lib/streaming-preferences': streaming,
     axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path) {
       if (failing.some(pattern => path.endsWith(pattern))) throw new Error('Timeout');
@@ -149,4 +149,35 @@ test('Season cache: unreadable stored values parse as empty, and the validator r
     [{ n: 1, episodes: 1, airDate: '3 Jan', name: 'A' }],
     [{ n: 1.5, episodes: 1, airDate: null, name: 'A' }],
   ]) assert.throws(() => tmdbSeasons.validateTmdbSeasons(bad));
+});
+
+const titles = load('src/lib/titles.ts', {});
+
+test('Library search matches title, original title and alternative titles', () => {
+  const drama = { title: '春日恋曲', originalTitle: '春日恋曲', altTitles: 'Spring Love|Love in Spring' };
+  assert.equal(titles.matchesTitleSearch(drama, 'love in'), true);
+  assert.equal(titles.matchesTitleSearch(drama, '春日'), true);
+  assert.equal(titles.matchesTitleSearch(drama, 'winter'), false);
+  assert.equal(titles.matchesTitleSearch({ title: 'A', originalTitle: null, altTitles: null }, '  '), true);
+  assert.deepEqual(Array.from(titles.parseAltTitles('Spring Love|Love in Spring')), ['Spring Love', 'Love in Spring']);
+});
+
+test('The English title replaces only a title with no Latin letters', () => {
+  assert.equal(titles.titleAfterRefresh('春日恋曲', 'Love in Spring'), 'Love in Spring');
+  assert.equal(titles.titleAfterRefresh('사랑의 불시착', 'Crash Landing on You'), 'Crash Landing on You');
+  assert.equal(titles.titleAfterRefresh('Crash Landing', 'Crash Landing on You'), 'Crash Landing');
+  assert.equal(titles.titleAfterRefresh('春日恋曲', '春日恋曲'), '春日恋曲');
+  assert.equal(titles.titleAfterRefresh('春日恋曲', null), '春日恋曲');
+  assert.equal(titles.hasLatinLetters('Café'), true);
+});
+
+test('Country filter splits Chinese titles by origin, and unrefreshed ones stay under Chinese', () => {
+  const tw = { country: 'CN', originCountry: 'TW' };
+  const unknown = { country: 'CN', originCountry: null };
+  const mainland = { country: 'CN', originCountry: 'CN' };
+  assert.deepEqual(['CN', 'TW', 'HK', 'CN-MAINLAND', 'KR', 'ALL'].map(key => titles.matchesCountryFilter(tw, key)), [true, true, false, false, false, true]);
+  assert.deepEqual(['CN', 'TW', 'CN-MAINLAND'].map(key => titles.matchesCountryFilter(unknown, key)), [true, false, false]);
+  assert.equal(titles.matchesCountryFilter(mainland, 'CN-MAINLAND'), true);
+  assert.equal(titles.originCountryFrom(['HK', 'CN']), 'HK');
+  assert.equal(titles.originCountryFrom([]), null);
 });

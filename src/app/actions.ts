@@ -72,6 +72,8 @@ function newDramaData(enriched: EnrichedDrama, region: string) {
     watchProviders: serializeWatchProviders(enriched.watchProviders, region),
     watchProvidersSyncedAt: new Date(),
     tmdbSeasons: serializeTmdbSeasons(enriched.tmdbSeasons),
+    altTitles: enriched.altTitles ?? null,
+    originCountry: enriched.originCountry ?? null,
   };
 }
 
@@ -444,8 +446,8 @@ export async function replaceDramaMatch(id: string, suggestion: DramaSuggestion)
   return runAction("replaceDramaMatch", async () => {
     validId(id); validSuggestion(suggestion);
     const enriched = await enrichFromTmdb(suggestion);
-    const { watchProviders, airing: _airing, tmdbSeasons, ...metadata } = enriched;
-    void _airing;
+    const { watchProviders, airing: _airing, tmdbName: _tmdbName, tmdbSeasons, ...metadata } = enriched;
+    void _airing; void _tmdbName;
     await prisma.drama.update({ where: { id }, data: {
       ...metadata, tmdbSeasons: serializeTmdbSeasons(tmdbSeasons),
       watchProviders: serializeWatchProviders(watchProviders, (await getStreamingPreferences()).region),

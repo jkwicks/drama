@@ -3,6 +3,7 @@ import { getStreamingPreferences } from "@/lib/streaming-preferences";
 import { tmdbApiKey } from "@/lib/env";
 import { createTmdbRequester } from "@/lib/tmdb-request";
 import { seasonsFromTmdb, type TmdbSeasonEntry } from "@/lib/tmdb-seasons";
+import { originCountryFrom, serializeAltTitles } from "@/lib/titles";
 
 // Throws at import (and at startup, via src/instrumentation.ts) if the key is missing.
 export const TMDB_API_KEY = tmdbApiKey();
@@ -37,6 +38,12 @@ export interface EnrichedDramaData {
   airing: AiringInfo | null;
   /** Numbered seasons (for Drama.tmdbSeasons); null on the non-strict fallback. */
   tmdbSeasons: TmdbSeasonEntry[] | null;
+  /** Pipe-separated alternative titles (for Drama.altTitles). */
+  altTitles: string | null;
+  /** TMDB's first origin country, e.g. "TW" (for Drama.originCountry). */
+  originCountry: string | null;
+  /** TMDB's current English name; refresh uses it to replace a non-Latin title. */
+  tmdbName: string | null;
 }
 
 interface TmdbSearchResultItem {
@@ -142,6 +149,9 @@ export async function getDramaDetailsByTmdbId(
       watchProviders: [],
       airing: null,
       tmdbSeasons: null,
+      altTitles: null,
+      originCountry: null,
+      tmdbName: null,
     };
   }
 }
@@ -222,6 +232,9 @@ function enrichFromBundle(
     watchProviders: providersForRegion(bundle["watch/providers"], region),
     airing: airingFromDetails(bundle),
     tmdbSeasons: seasonsFromTmdb(bundle.seasons),
+    altTitles: serializeAltTitles(bundle.alternative_titles?.results, [base.title, bundle.name, bundle.original_name]),
+    originCountry: originCountryFrom(bundle.origin_country),
+    tmdbName: bundle.name || null,
   };
 }
 
@@ -473,6 +486,9 @@ function bareDrama(title: string, country: "KR" | "CN"): EnrichedDramaData {
     watchProviders: [],
     airing: null,
     tmdbSeasons: null,
+    altTitles: null,
+    originCountry: null,
+    tmdbName: null,
   };
 }
 

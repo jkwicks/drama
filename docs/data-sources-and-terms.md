@@ -64,7 +64,7 @@ Work through this list at each review, then add a row to the [review log](#7-rev
 | `/discover/tv` | Browse, Upcoming, recommendations; home rails (Phase 4) | In use |
 | `/genre/tv/list` | Recommender | In use |
 | `/watch/providers/regions`, `/watch/providers/tv` | Streaming settings | In use |
-| `/tv/{id}/alternative_titles` | Library search by other titles | Planned (Phase 2.6) |
+| `/tv/{id}/alternative_titles` | Library search by other titles | In use since Phase 2.6, appended to `/tv/{id}` |
 | `/tv/{id}/aggregate_credits` | Cast with TMDB person IDs | Planned (Phase 2.8) |
 | `/tv/{id}/recommendations`, `/tv/{id}/similar` | "Similar" on title pages | Planned (Phase 4.3) |
 | `/person/{id}` with `append_to_response=tv_credits,external_ids` | Actor pages | Planned (Phase 4.8) |
@@ -141,7 +141,7 @@ Where they appear: the app footer and **Settings › About** (Phase 4.2). Until 
 
 | Data | Where | Freshness timestamp | Refreshed by |
 |---|---|---|---|
-| Title, original title, overview, poster, backdrop, year, genres, cast names | `Drama` | `watchProvidersSyncedAt` (refresh updates metadata and providers together) | Manual Refresh. Phase 2.5 adds background refresh. |
+| Title, original title, overview, poster, backdrop, year, genres, cast names, origin country | `Drama` | `watchProvidersSyncedAt` (refresh updates metadata and providers together) | Manual Refresh. Phase 2.5 adds background refresh. |
 | Streaming availability (JSON, tagged with region) | `Drama.watchProviders` | `watchProvidersSyncedAt` | Same |
 | Airing data (next and last episode, episode count, TMDB status) | `Drama.*Episode*`, `tmdbShowStatus` | `airingSyncedAt` | Refresh (Watching titles only); background every 12 h (Phase 2.5) |
 | Season list | `Drama.tmdbSeasons` (Phase 2.4) | `watchProvidersSyncedAt` | Same as metadata |
@@ -213,7 +213,7 @@ These are known and accepted. Recheck at review whether any have become worse or
 | Cast | Partial casts, especially for older or smaller C-dramas. Missing photos. Empty or English-only biographies. Occasional duplicate person records. Inconsistent romanization. | Accepted. Placeholders for missing photos. **No main/supporting distinction** (owner's decision); cast is shown in TMDB's billing order. |
 | Filmographies | Include variety shows, talk shows and cameo appearances | Hidden by genre by default, with "Show all" |
 | Availability | Can be incomplete or out of date. No prices. No links into streaming apps. No date added to a service. | Each card shows when its data was last synced. "Recent on your services" is labelled as approximate. |
-| Origin | Country comes from the first `origin_country` value (or language). Taiwan and Hong Kong are grouped under "Chinese". Co-productions may show as "Other". | Accepted; optional `originCountry` column (Phase 2.6) |
+| Origin | Country comes from the first `origin_country` value (or language). Co-productions may show as "Other". | `Drama.originCountry` (Phase 2.6) keeps the raw code, so the Library can split "Chinese" into Mainland China, Taiwan and Hong Kong. Titles show only under "Chinese" until their first refresh. |
 | Titles | C-drama titles may be in Chinese script when TMDB has no English translation | Alternative-titles search; refresh updates titles with no Latin letters (Phase 2.6) |
 | Seasons | Announced seasons often report 0 episodes | Treated as "unknown"; never completes a viewing automatically (Phase 3) |
 | Airing estimate | TMDB episode counts can reflect episodes aired so far rather than the final total | The finish date is labelled as an estimate (`~`) |

@@ -28,6 +28,7 @@ import { CSS } from "@dnd-kit/utilities"
 import type { Drama } from "@/generated/prisma/client"
 
 import { reorderPlanToWatch } from "@/app/actions"
+import { COUNTRY_FILTERS, matchesCountryFilter, matchesTitleSearch } from "@/lib/titles"
 import { unwrap } from "@/lib/action-result"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -137,20 +138,13 @@ function PlanToWatchGrid({ dramas }: { dramas: Drama[] }) {
 export function DramaBoard({ dramas }: { dramas: Drama[] }) {
   const [query, setQuery] = useUrlState<string>("q", "")
   const [filter, setFilter] = useUrlState<FilterKey>("status", "ALL", FILTERS.map(f => f.key))
-  const [country, setCountry] = useUrlState<string>("country", "ALL", ["ALL", "KR", "CN", "OTHER"])
+  const [country, setCountry] = useUrlState<string>("country", "ALL", COUNTRY_FILTERS.map(c => c.key))
   const [sort, setSort] = useUrlState<string>("sort", "queue", ["queue", "title", "rating", "recent"])
 
   const filtered = React.useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return dramas.filter((drama) => {
-      if (country !== "ALL" && drama.country !== country) return false
-      if (!matchesFilter(drama, filter)) return false
-      if (!q) return true
-      return (
-        drama.title.toLowerCase().includes(q) ||
-        drama.originalTitle?.toLowerCase().includes(q)
-      )
-    }).sort((a, b) => sort === "queue" ? (a.status === "PLAN_TO_WATCH" ? 0 : 1) - (b.status === "PLAN_TO_WATCH" ? 0 : 1) || (a.status === "PLAN_TO_WATCH" && b.status === "PLAN_TO_WATCH" ? a.sortOrder - b.sortOrder : 0) || a.title.localeCompare(b.title) : sort === "rating" ? (b.rating ?? 0) - (a.rating ?? 0) || a.title.localeCompare(b.title) : sort === "recent" ? (b.lastWatched?.getTime() ?? 0) - (a.lastWatched?.getTime() ?? 0) || a.title.localeCompare(b.title) : a.title.localeCompare(b.title))
+    return dramas.filter((drama) =>
+      matchesCountryFilter(drama, country) && matchesFilter(drama, filter) && matchesTitleSearch(drama, query),
+    ).sort((a, b) => sort === "queue" ? (a.status === "PLAN_TO_WATCH" ? 0 : 1) - (b.status === "PLAN_TO_WATCH" ? 0 : 1) || (a.status === "PLAN_TO_WATCH" && b.status === "PLAN_TO_WATCH" ? a.sortOrder - b.sortOrder : 0) || a.title.localeCompare(b.title) : sort === "rating" ? (b.rating ?? 0) - (a.rating ?? 0) || a.title.localeCompare(b.title) : sort === "recent" ? (b.lastWatched?.getTime() ?? 0) - (a.lastWatched?.getTime() ?? 0) || a.title.localeCompare(b.title) : a.title.localeCompare(b.title))
   }, [dramas, query, filter, country, sort])
 
   const canReorder = !dramas.some(d => d.status !== "PLAN_TO_WATCH" && Object.values(parseSeasonStatuses(d.seasonStatuses, d.watchedSeasons)).includes("PLAN_TO_WATCH")) && filter === "PLAN_TO_WATCH" && country === "ALL" && sort === "queue" && query.trim() === ""
@@ -185,7 +179,7 @@ export function DramaBoard({ dramas }: { dramas: Drama[] }) {
         </details>
         <div className="flex flex-wrap gap-3">
           <label className="text-sm">Country <select value={country} onChange={e => setCountry(e.target.value)} className="min-h-11 rounded bg-muted px-2">
-            {[['ALL', 'All countries'], ['KR', 'Korean'], ['CN', 'Chinese'], ['OTHER', 'Other']].map(([key, label]) => <option key={key} value={key}>{label} ({dramas.filter(d => key === "ALL" || d.country === key).length})</option>)}
+            {COUNTRY_FILTERS.map(({ key, label }) => <option key={key} value={key}>{label} ({dramas.filter(d => matchesCountryFilter(d, key)).length})</option>)}
           </select></label>
           <label className="text-sm">Sort <select value={sort} onChange={e => setSort(e.target.value)} className="min-h-11 rounded bg-muted px-2"><option value="queue">Queue Priority</option><option value="title">Title</option><option value="rating">My rating</option><option value="recent">Recently completed</option></select></label>
         </div>
@@ -199,7 +193,7 @@ export function DramaBoard({ dramas }: { dramas: Drama[] }) {
             <TabsList className="w-max">
               {FILTERS.map((f) => (
                 <TabsTrigger key={f.key} value={f.key} className="px-3">
-                  {f.label} ({dramas.filter(d => (country === "ALL" || d.country === country) && matchesFilter(d, f.key)).length})
+                  {f.label} ({dramas.filter(d => matchesCountryFilter(d, country) && matchesFilter(d, f.key)).length})
                 </TabsTrigger>
               ))}
             </TabsList>

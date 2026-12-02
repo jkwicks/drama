@@ -36,21 +36,21 @@ const bundle = (overrides = {}) => ({
   ...overrides,
 });
 
-async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false) {
+async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false, rowOverrides = {}, bundleOverrides = {}) {
   const requests = [];
   const tmdb = load('src/lib/tmdb.ts', {
     '@/lib/env': load('src/lib/env.ts', {}),
-    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}),
+    '@/lib/tmdb-request': { createTmdbRequester: () => undefined }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
     axios: { defaults: {}, getAdapter: () => undefined, create: () => ({ async get(path, config) {
       requests.push([path, config?.params?.append_to_response]);
       if (failure === 'request' && path === '/tv/1') throw new Error('Temporary outage');
       if (failure === 'partial' && path === '/tv/1') return { data: bundle({ 'watch/providers': undefined }) };
-      return { data: bundle() };
+      return { data: bundle(bundleOverrides) };
     } }) },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
   });
   const old = { overview: 'Old overview', cast: 'Old actor', genres: 'Old genre', backdropPath: '/old-bg.jpg', watchProviders: '[{"id":8}]', watchProvidersSyncedAt: new Date('2020-01-01'), airingSyncedAt: new Date('2020-01-01') };
-  const rows = [1, 2].map(id => ({ ...old, id: String(id), tmdbId: id, title: `Show ${id}`, country: 'KR', status }));
+  const rows = [1, 2].map(id => ({ ...old, id: String(id), tmdbId: id, title: `Show ${id}`, country: 'KR', status, ...rowOverrides }));
   const before = rows.map(row => ({ ...row }));
   let revalidated = false;
   const prisma = { drama: {
@@ -63,7 +63,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false)
   const enums = { WatchStatus: { WATCHING: 'WATCHING' } };
   const sync = load('src/lib/library-sync.ts', {
     '@/lib/prisma': { prisma }, '@/lib/tmdb': tmdb, '@/generated/prisma/enums': enums,
-    '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}),
+    '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
   });
   const actions = load('src/app/actions.ts', {
     'next/headers': { cookies: async () => ({ get: () => undefined }) },
@@ -71,7 +71,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false)
     'next/cache': { revalidatePath: () => { revalidated = true; } },
     '@/lib/queue': {}, '@/lib/prisma': { prisma },
     '@/lib/tmdb': tmdb,
-    '@/lib/library-sync': sync, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}),
+    '@/lib/library-sync': sync, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
     '@/lib/date': {},
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': {},
@@ -132,4 +132,19 @@ test('Adding a show retains the non-strict fallback behavior', async () => {
   assert.equal(data.title, 'Show 1');
   assert.equal(data.overview, null);
   assert.equal(data.watchProviders.length, 0);
+});
+
+test('Refresh stores alternative titles and origin, and swaps a non-Latin title for the English name', async () => {
+  const titles = {
+    name: 'Love in Spring', original_name: '春日恋曲', origin_country: ['TW'],
+    alternative_titles: { results: [{ title: 'Spring Love' }, { title: 'spring love' }, { title: '春日恋曲' }, { title: 'A|B' }] },
+  };
+  const { rows } = await scenario(null, 'PLAN_TO_WATCH', false, { title: '春日恋曲' }, titles);
+  assert.equal(rows[0].title, 'Love in Spring');
+  assert.equal(rows[0].altTitles, 'Spring Love|A B');
+  assert.equal(rows[0].originCountry, 'TW');
+  const kept = await scenario(null, 'PLAN_TO_WATCH', false, { title: 'My Own Title' }, titles);
+  assert.equal(kept.rows[0].title, 'My Own Title');
+  const stillChinese = await scenario(null, 'PLAN_TO_WATCH', false, { title: '春日恋曲' }, { ...titles, name: '春日恋曲' });
+  assert.equal(stillChinese.rows[0].title, '春日恋曲');
 });

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { getDramaDetailsByTmdbId } from "@/lib/tmdb";
 import { serializeWatchProviders } from "@/lib/watch-providers";
 import { serializeTmdbSeasons } from "@/lib/tmdb-seasons";
+import { titleAfterRefresh } from "@/lib/titles";
 import { WatchStatus } from "@/generated/prisma/enums";
 import type { Drama } from "@/generated/prisma/client";
 
@@ -12,8 +13,9 @@ export type SyncableDrama = Pick<
 
 /**
  * Refreshes one library title from TMDB: metadata, cast, availability for
- * `region`, and (for Watching titles) the airing signal, from a single
- * request. Used by the manual Refresh and the background refresh alike.
+ * `region`, seasons, alternative titles, origin country and (for Watching
+ * titles) the airing signal, from a single request. A title with no Latin
+ * letters is replaced by TMDB's English name when there now is one. Used by the manual Refresh and the background refresh alike.
  *
  * Strict: the record is written only after the lookup fully succeeds. Any
  * failure throws and leaves the stored record untouched. An empty provider
@@ -35,6 +37,7 @@ export async function syncDramaFromTmdb(drama: SyncableDrama, region: string): P
   await prisma.drama.update({
     where: { id: drama.id },
     data: {
+      title: titleAfterRefresh(drama.title, enriched.tmdbName),
       overview: enriched.overview,
       posterPath: enriched.posterPath,
       backdropPath: enriched.backdropPath,
@@ -43,6 +46,8 @@ export async function syncDramaFromTmdb(drama: SyncableDrama, region: string): P
       watchProviders: serializeWatchProviders(enriched.watchProviders, region),
       watchProvidersSyncedAt: syncedAt,
       tmdbSeasons: serializeTmdbSeasons(enriched.tmdbSeasons),
+      altTitles: enriched.altTitles,
+      originCountry: enriched.originCountry,
       ...(drama.status === WatchStatus.WATCHING && { ...enriched.airing, airingSyncedAt: syncedAt }),
     },
   });
