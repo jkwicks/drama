@@ -406,7 +406,8 @@ export async function exportLibrary() {
     // TMDB data rebuilt by refresh, so they aren't included.
     const [rows, settings] = await Promise.all([
       prisma.drama.findMany({ include: { viewings: { include: { episodes: true } } } }),
-      prisma.setting.findMany(),
+      // Only preferences: internal markers (e.g. "migration.history") stay out.
+      prisma.setting.findMany({ where: { key: STREAMING_SETTING_KEY } }),
     ]);
     const dramas = rows.map(({ watchedSeasons: _w, seasonStatuses: _s, viewings, ...drama }) => {
       void _w; void _s;

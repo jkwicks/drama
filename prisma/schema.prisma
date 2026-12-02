@@ -155,7 +155,9 @@ model DramaCredit {
 
 
 // App-wide preferences, one row per key, shared by every device (Phase 2.7).
-// `value` is JSON text. Keys: "streaming" ({ region, providerIds }).
+// `value` is JSON text. Keys: "streaming" ({ region, providerIds }), and
+// "migration.history" ({ migratedAt, converted }), written once by
+// scripts/migrate-history.ts (Phase 3) and not included in backups.
 model Setting {
   key       String   @id
   value     String

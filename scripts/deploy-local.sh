@@ -5,10 +5,14 @@
 #   1. Back up the library        (npm run db:backup -- predeploy)
 #   2. Install exact dependencies (npm ci; postinstall runs prisma generate)
 #   3. Apply migrations           (prisma migrate deploy; never reset/push)
-#   4. Build                      (npm run build -> .next)
-#   5. Restart the launchd service and wait until it answers.
+#   4. Convert watch history      (scripts/migrate-history.ts; Phase 3, a no-op once done)
+#   5. Build                      (npm run build -> .next)
+#   6. Restart the launchd service and wait until it answers.
 #
-# The running server keeps serving during steps 2-4, but pages may error
+# If step 4's check fails it writes nothing and the deploy stops; the old
+# server keeps running (it ignores the new, empty history tables).
+#
+# The running server keeps serving during steps 2-5, but pages may error
 # for about a minute until the restart. Acceptable for a home app.
 #
 # Environment (optional): DRAMA_SERVICE_LABEL (default com.drama.server),
@@ -32,19 +36,22 @@ launchctl print "$SERVICE" >/dev/null 2>&1 || {
 echo "Deploying $(git rev-parse --short HEAD) ($(git rev-parse --abbrev-ref HEAD))"
 [ -z "$(git status --porcelain)" ] || echo "Note: the working tree has uncommitted changes; they will be deployed too."
 
-step "1/5 Backing up the library"
+step "1/6 Backing up the library"
 npm run --silent db:backup -- predeploy
 
-step "2/5 Installing dependencies (npm ci)"
+step "2/6 Installing dependencies (npm ci)"
 npm ci
 
-step "3/5 Applying migrations"
+step "3/6 Applying migrations"
 npx prisma migrate deploy
 
-step "4/5 Building"
+step "4/6 Converting watch history (Phase 3; no-op once done)"
+npm run --silent db:migrate-history
+
+step "5/6 Building"
 npm run build
 
-step "5/5 Restarting $LABEL"
+step "6/6 Restarting $LABEL"
 launchctl kickstart -k "$SERVICE"
 for _ in $(seq 1 30); do
   sleep 1
