@@ -180,7 +180,7 @@ Branch `v2-phase-2`, based on `main` (which already contains Phases 0 and 1). No
 - **"Updated … ago"** shows the oldest `airingSyncedAt` among Watching titles, and is hidden when nothing is Watching.
 - **`connection()` in the root layout:** without the cookie read, Next would otherwise prerender pages at build time. All routes are confirmed dynamic (ƒ) in the build.
 - **Prime Video grouping:** Prime Video's AU ID (119) joins its US ID and ad tier in `services.ts`.
-- **Viki and iQIYI aren't defaults.** You asked for them, but TMDB has no AU entry for either. Filtering AU by them returns 0 K/C-dramas, and the settings dialog couldn't show them to untick.
+- **Viki and iQIYI aren't defaults.** You asked for them, but TMDB has no AU entry for either. Filtering AU by them returns 0 K/C-dramas, and the settings dialog couldn't show them to untick. Follow-up (2 Dec 2026): the owner chose TMDB's US listings as a stand-in for both, planned as Phase 4.10.
 - **Episode counts:** when TMDB's `total_episode_count` is 0, the count is summed from the person's roles.
 - **Restoring a removed title** still makes no TMDB call (Phase 1 rule), so its credits come from the background job.
 - **Person IDs:** Prisma generated `Person.id` as `INTEGER PRIMARY KEY AUTOINCREMENT` (its SQLite default for an `Int @id`). It's harmless, because TMDB IDs are always supplied.

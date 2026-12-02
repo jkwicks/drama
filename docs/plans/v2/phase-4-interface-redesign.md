@@ -147,6 +147,30 @@ Needs Phase 2.8. Rules for using outside sources are in [`docs/data-sources-and-
 - Their features live on as rails, Settings sections or title-page actions.
 - Keep Rewatch as a home rail, "Due for a rewatch". Its "Watch again" button stays as it is until Phase 5 turns it into a real rewatch.
 
+### 4.10 Viki and iQIYI from US listings
+Do this after 4.3, 4.5 and 4.6, which build the screens it changes. It can go before 4.9.
+
+**Why.** Viki and iQIYI are important services to the owner, but TMDB has no Australian data for either (Rakuten Viki is ID 344, iQIYI is 581). A check of the 328 library titles on 2 Dec 2026 found:
+
+| Region | On Viki | On iQIYI |
+|---|---|---|
+| Australia | 0 | 0 |
+| US | 157 | 5 |
+| Canada | 156 | 4 |
+
+103 of the 328 titles were on none of the owner's Australian services, and 88 of those were on Viki or iQIYI in the US or Canada. The owner chose US listings as the stand-in. Viki licenses shows region by region, so a US listing means a title is *probably* on Viki in Australia, not certainly. iQIYI's data is thin in every region, so expect few iQIYI matches.
+
+**No new data source.** TMDB's `watch/providers` response already includes every region, and library titles already get it in the one request per title from Phase 2. Browse uses the same TMDB discover endpoint with `watch_region=US`. Nothing is fetched from Viki or iQIYI.
+
+- **Storing.** When a title is synced, keep the Australian services as now. Also keep Viki and iQIYI entries from the US results, recorded with the region they came from (`US`).
+  - If TMDB ever has Australian data for a title on either service, use that and skip the US entry. This needs no code change later.
+  - Titles synced before this task don't have the US entries. Add that to the background refresh's catch-up condition (Phase 2.5), so they fill in over a few Library visits.
+- **My services (Settings, 4.2).** List Viki and iQIYI with the note "From US listings: may not all be available in Australia". The owner asked for both as defaults on 2 Dec 2026, so add them to `DEFAULT_STREAMING`. A saved selection isn't changed, so the owner may need to tick them once.
+- **Cards and title page.** Show the Viki or iQIYI logo with a small "US" marker. On the title page, list them in their own group, "Probably available (US listing)", below the confirmed Australian services.
+- **Library `ProviderBar` (4.6).** Viki and iQIYI get toggles and counts from the stored US entries.
+- **Browse `ProviderBar` (4.5).** Viki and iQIYI toggles query discover with `watch_region=US`. **Decide before building:** how Browse combines results when Viki or iQIYI is selected together with Australian services, since that needs two discover queries with separate paging.
+- **Credits.** Same JustWatch credit as the rest of the availability data. Note in [`docs/data-sources-and-terms.md`](../../data-sources-and-terms.md) §2.2 that US listings stand in for Viki and iQIYI.
+
 ## Verification
 
 - [ ] At 375px, 768px and 1280px wide: no horizontal page scroll, rails scroll smoothly, every control is at least 44px, and the filter drawer works as a bottom sheet on a phone.
@@ -166,3 +190,8 @@ Needs Phase 2.8. Rules for using outside sources are in [`docs/data-sources-and-
   - "Other TV" follows within a second or two;
   - a second visit is instant.
 - [ ] MyDramaList and AsianWiki links open the right pages where present, and are hidden where Wikidata has no ID. The server log shows no requests to either site.
+- [ ] Viki and iQIYI (4.10):
+  - with both ticked in My services, about 150 library titles show the Viki logo with a "US" marker;
+  - their title pages list Viki under "Probably available (US listing)", not with the Australian services;
+  - the Library's Viki toggle shows the same count;
+  - the Browse Viki toggle returns K-dramas and C-dramas.
