@@ -19,7 +19,7 @@ import { WatchStatus } from "@/generated/prisma/enums"
 import type { DiscoverItem } from "@/lib/discover"
 import { getDismissedIds, addDismissedId, resetDismissedIds } from "@/lib/discover-dismissed"
 import { formatEstimatedDate } from "@/lib/date"
-import { COUNTRY_LABELS } from "@/lib/labels"
+import { COUNTRY_LABELS, alreadyInLibraryLabel } from "@/lib/labels"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 
 import { Button } from "@/components/ui/button"
@@ -38,13 +38,14 @@ export function DiscoverDialog() {
   const [error, setError] = React.useState(false)
   const [items, setItems] = React.useState<DiscoverItem[]>([])
   const [index, setIndex] = React.useState(0)
-  const [addedIds, setAddedIds] = React.useState<Set<number>>(new Set())
+  // What happened to each title added here: the label to show in place of the buttons.
+  const [addedIds, setAddedIds] = React.useState<Map<number, string>>(new Map())
   const [pendingId, setPendingId] = React.useState<number | null>(null)
 
   function handleOpen() {
     setOpen(true)
     setIndex(0)
-    setAddedIds(new Set())
+    setAddedIds(new Map())
     setLoading(true)
     setError(false)
 
@@ -84,8 +85,9 @@ export function DiscoverDialog() {
     setPendingId(current.tmdbId)
     feedback.clear()
     try {
-      unwrap(await addDramaFromTmdb(current, WatchStatus.PLAN_TO_WATCH))
-      setAddedIds((prev) => new Set(prev).add(current.tmdbId))
+      const result = unwrap(await addDramaFromTmdb(current, WatchStatus.PLAN_TO_WATCH))
+      const label = result.alreadyInLibrary ? alreadyInLibraryLabel(result.status) : "Added to Plan to Watch"
+      setAddedIds((prev) => new Map(prev).set(current.tmdbId, label))
     } catch (error) {
       feedback.fail(() => handleAdd(), error)
     } finally {
@@ -184,7 +186,7 @@ export function DiscoverDialog() {
               {addedIds.has(current.tmdbId) ? (
                 <span className="flex flex-1 items-center justify-center gap-1 text-xs font-medium text-emerald-400">
                   <CheckIcon className="size-3.5" />
-                  Added to Plan to Watch
+                  {addedIds.get(current.tmdbId)}
                 </span>
               ) : (
                 <div className="flex flex-1 gap-2">

@@ -12,3 +12,8 @@ export const COUNTRY_LABELS: Record<Country, string> = {
   [Country.CN]: "Chinese",
   [Country.OTHER]: "Other",
 };
+
+/** Shown wherever an add finds the title already tracked; nothing was changed. */
+export function alreadyInLibraryLabel(status: WatchStatus): string {
+  return `Already in your library (${STATUS_LABELS[status]})`;
+}

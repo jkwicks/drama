@@ -10,7 +10,7 @@ import { unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
 import type { DiscoverItem } from "@/lib/discover"
 import { formatEstimatedDate } from "@/lib/date"
-import { COUNTRY_LABELS } from "@/lib/labels"
+import { COUNTRY_LABELS, alreadyInLibraryLabel } from "@/lib/labels"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 import { cn } from "@/lib/utils"
 
@@ -26,6 +26,7 @@ const COUNTRY_ACCENT: Record<string, string> = {
 export function UpcomingCard({ item }: { item: DiscoverItem }) {
   const feedback = useMutationFeedback()
   const [added, setAdded] = React.useState(false)
+  const [existing, setExisting] = React.useState<string | null>(null)
   const [pending, setPending] = React.useState(false)
   const [imageFailed, setImageFailed] = React.useState(false)
 
@@ -33,8 +34,9 @@ export function UpcomingCard({ item }: { item: DiscoverItem }) {
     setPending(true)
     feedback.clear()
     try {
-      unwrap(await addDramaFromTmdb(item, WatchStatus.PLAN_TO_WATCH))
-      setAdded(true)
+      const result = unwrap(await addDramaFromTmdb(item, WatchStatus.PLAN_TO_WATCH))
+      if (result.alreadyInLibrary) setExisting(alreadyInLibraryLabel(result.status))
+      else setAdded(true)
     } catch (error) {
       feedback.fail(() => handleAdd(), error)
     } finally {
@@ -113,9 +115,9 @@ export function UpcomingCard({ item }: { item: DiscoverItem }) {
         </p>
 
         <div className="mt-auto pt-1">
-          {item.inLibrary ? (
-            <span className="flex h-11 items-center justify-center gap-1 text-xs font-medium text-muted-foreground">
-              Already in your list
+          {item.inLibrary || existing ? (
+            <span className="flex h-11 items-center justify-center gap-1 text-center text-xs font-medium text-muted-foreground">
+              {existing ?? "Already in your library"}
             </span>
           ) : added ? (
             <span className="flex h-11 items-center justify-center gap-1 text-xs font-medium text-emerald-400">

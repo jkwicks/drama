@@ -12,7 +12,7 @@ import { addDramaFromTmdb, setDramaStatus, setSeasonStatus } from "@/app/actions
 import { unwrap } from "@/lib/action-result"
 import type { ShowDetailsResponse } from "@/app/api/tmdb/show/[tmdbId]/route"
 import { WatchStatus } from "@/generated/prisma/enums"
-import { COUNTRY_LABELS } from "@/lib/labels"
+import { COUNTRY_LABELS, alreadyInLibraryLabel } from "@/lib/labels"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 import { SEASON_STATUSES, type SeasonStatus } from "@/lib/watched-seasons"
 import { STATUS_LABELS } from "@/lib/labels"
@@ -46,6 +46,7 @@ export function ShowDetailsDialog({
   const [error, setError] = React.useState(false)
   const [data, setData] = React.useState<ShowDetailsResponse | null>(null)
   const feedback = useMutationFeedback()
+  const [notice, setNotice] = React.useState<string | null>(null)
   const [pending, startTransition] = useTransition()
   const [seasonStatuses, applyOptimisticSeason] = useOptimistic(
     data?.library?.seasonStatuses ?? {},
@@ -58,6 +59,7 @@ export function ShowDetailsDialog({
   )
 
   function handleOpen() {
+    setNotice(null)
     setOpen(true)
     setLoading(true)
     setError(false)
@@ -101,8 +103,14 @@ export function ShowDetailsDialog({
           } else unwrap(await setDramaStatus(data.library.id, WatchStatus.WATCHING))
         }
         else {
-          const id = unwrap(await addDramaFromTmdb({ tmdbId, title: details.title, originalTitle: null, posterPath: details.posterPath, releaseYear: details.releaseYear, country: fallback.country }, WatchStatus.PLAN_TO_WATCH))
-          setData(previous => previous ? { ...previous, library: { id, watchedSeasons: [], seasonStatuses: {} } } : previous)
+          const result = unwrap(await addDramaFromTmdb({ tmdbId, title: details.title, originalTitle: null, posterPath: details.posterPath, releaseYear: details.releaseYear, country: fallback.country }, WatchStatus.PLAN_TO_WATCH))
+          if (result.alreadyInLibrary) setNotice(alreadyInLibraryLabel(result.status))
+          // Load the saved record: a restored or already-tracked title keeps its season progress.
+          const res = await fetch(`/api/tmdb/show/${tmdbId}`)
+          if (res.ok) {
+            const json: ShowDetailsResponse = await res.json()
+            setData(previous => previous ? { ...previous, library: json.library } : previous)
+          } else setData(previous => previous ? { ...previous, library: { id: result.id, watchedSeasons: [], seasonStatuses: {} } } : previous)
         }
       } catch (error) { feedback.fail(handleLibraryAction, error) }
     })
@@ -130,6 +138,7 @@ export function ShowDetailsDialog({
           </DialogDescription>
         </DialogHeader>
         {feedback.message}
+        {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
 
         {loading && (
           <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">

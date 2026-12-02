@@ -11,10 +11,12 @@ function setup() {
   const migrations = readdirSync('prisma/migrations').filter(name => !name.endsWith('.toml')).sort();
   for (const name of migrations) db.exec(readFileSync(`prisma/migrations/${name}/migration.sql`, 'utf8'));
   let failAfterCreate = false;
+  const lookups = { count: 0 };
+  let generated = 0;
   const encode = value => value instanceof Date ? value.toISOString() : typeof value === 'boolean' ? Number(value) : value;
   const drama = {
     async create({ data }) {
-      const row = { createdAt: new Date(), updatedAt: new Date(), ...data };
+      const row = { id: `generated-${++generated}`, createdAt: new Date(), updatedAt: new Date(), ...data };
       const keys = Object.keys(row);
       db.prepare(`INSERT INTO Drama (${keys.map(key => `"${key}"`)}) VALUES (${keys.map(() => '?')})`).run(...Object.values(row).map(encode));
       if (failAfterCreate) throw new Error('Simulated failure after write');
@@ -29,6 +31,12 @@ function setup() {
       return null;
     },
     async findMany() { return db.prepare('SELECT * FROM Drama').all().map(row => ({ ...row, liked: Boolean(row.liked) })); },
+    async findUnique({ where }) {
+      const key = Object.keys(where)[0];
+      const row = db.prepare(`SELECT * FROM Drama WHERE "${key}" = ?`).get(where[key]);
+      return row ? { ...row, liked: Boolean(row.liked) } : null;
+    },
+    async aggregate() { return { _max: { sortOrder: db.prepare('SELECT max(sortOrder) AS value FROM Drama').get().value } }; },
     async update({ where, data }) {
       if (!db.prepare('SELECT id FROM Drama WHERE id = ?').get(where.id)) throw new Error('Missing title');
       const keys = Object.keys(data);
@@ -50,7 +58,7 @@ function setup() {
     'next/headers': {}, 'next/cache': { revalidatePath() {} },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU' }) },
     '@/lib/queue': {}, '@/lib/prisma': { prisma },
-    '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => ({ ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }) },
+    '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => { lookups.count++; return { ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }; } },
     '@/lib/date': date, '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasonHelpers, '@/generated/prisma/enums': { WatchStatus: statuses },
     '@/lib/action-result': actionResult,
@@ -66,7 +74,7 @@ function setup() {
     if (!result.ok) throw new Error(result.error);
     return result.data;
   }]));
-  return { actions, raw, db, failWrites() { failAfterCreate = true; } };
+  return { actions, raw, db, lookups, failWrites() { failAfterCreate = true; } };
 }
 const row = (id, tmdbId) => ({ id, tmdbId, title: `Title ${id}`, country: 'KR', status: 'COMPLETED', liked: true, rating: 9, lastWatched: '2026-01-01T00:00:00.000Z', watchedSeasons: '1,2', sortOrder: 0 });
 const backup = dramas => JSON.stringify({ version: 1, dramas });
@@ -181,5 +189,51 @@ test('A bad backup row is reported by number and title, with nothing written', a
   assert.deepEqual(normalize(await raw.importLibrary('{not json', 'skip')), { ok: false, error: 'The backup file isn’t valid JSON.' });
   const seasons = await raw.importLibrary(backup([{ ...row('c', 3), seasonStatuses: '{oops' }]), 'skip');
   assert.equal(seasons.error, 'Backup row 1 (“Title c”): seasonStatuses isn’t valid JSON');
+  db.close();
+});
+
+const show = (tmdbId, title = `Show ${tmdbId}`) => ({ tmdbId, title, originalTitle: null, posterPath: null, releaseYear: 2020, country: 'KR' });
+const tracking = 'SELECT status, liked, lastWatched, rating, removedAt, sortOrder FROM Drama WHERE id = ?';
+
+test('Re-adding an active Completed title as Watchlist changes nothing and says it is already in the library', async () => {
+  const { actions, db, lookups } = setup();
+  await actions.importLibrary(backup([row('done', 1)]), 'skip');
+  const before = db.prepare(tracking).get('done');
+  for (const call of [
+    () => actions.addDramaFromTmdb(show(1), 'PLAN_TO_WATCH'),
+    () => actions.addDramaFromTmdb(show(1), 'PLAN_TO_WATCH', false),
+    () => actions.addDramaFromTmdb(show(1), 'COMPLETED', false),
+  ]) assert.deepEqual(normalize(await call()), { alreadyInLibrary: true, id: 'done', status: 'COMPLETED' });
+  assert.deepEqual(db.prepare(tracking).get('done'), before);
+  assert.equal(lookups.count, 0, 'no TMDB request is needed to answer');
+  db.close();
+});
+
+test('Re-adding a removed title restores it at the end of the queue with the requested status', async () => {
+  const { actions, db, lookups } = setup();
+  await actions.importLibrary(backup([
+    { ...row('first', 1), status: 'PLAN_TO_WATCH', sortOrder: 0 },
+    { ...row('last', 2), status: 'PLAN_TO_WATCH', sortOrder: 5 },
+    { ...row('gone', 3), sortOrder: 1, removedAt: '2026-06-01T00:00:00.000Z' },
+  ]), 'skip');
+  assert.deepEqual(normalize(await actions.addDramaFromTmdb(show(3), 'PLAN_TO_WATCH')), { alreadyInLibrary: false, id: 'gone', restored: true });
+  const restored = db.prepare(tracking).get('gone');
+  assert.equal(restored.removedAt, null);
+  assert.equal(restored.status, 'PLAN_TO_WATCH');
+  assert.equal(restored.sortOrder, 6);
+  assert.equal(restored.liked, 1, 'likes are kept unless the add sets them');
+  assert.equal(restored.lastWatched, '2026-01-01T00:00:00.000Z');
+  assert.equal(lookups.count, 0, 'restoring keeps the stored metadata');
+  db.close();
+});
+
+test('Adding a new title as Watched stores today as a date-only completion date', async () => {
+  const { actions, db } = setup();
+  const { id, alreadyInLibrary } = await actions.addDramaFromTmdb(show(7), 'COMPLETED', true);
+  assert.equal(alreadyInLibrary, false);
+  const saved = db.prepare(tracking).get(id);
+  assert.match(saved.lastWatched, /T00:00:00\.000Z$/);
+  assert.equal(saved.status, 'COMPLETED');
+  assert.equal(saved.liked, 1);
   db.close();
 });

@@ -14,6 +14,7 @@ import { monthYearToDate, todayDateOnly } from "@/lib/date";
 import { serializeWatchProviders } from "@/lib/watch-providers";
 import { serializeWatchedSeasons, parseSeasonStatuses, validateSeasonStatuses, seasonSummaryStatus, type SeasonStatus, type SeasonStatuses } from "@/lib/watched-seasons";
 import { WatchStatus } from "@/generated/prisma/enums";
+import type { Prisma } from "@/generated/prisma/client";
 import { ActionError, runAction, type ActionResult } from "@/lib/action-result";
 
 function validId(id: unknown): asserts id is string {
@@ -45,10 +46,35 @@ async function enrichFromTmdb(suggestion: DramaSuggestion) {
   }
 }
 
-async function nextSortOrder(): Promise<number> {
-  const { _max } = await prisma.drama.aggregate({ _max: { sortOrder: true } });
+/** The end of the queue. Call it inside the transaction that writes the title. */
+async function nextSortOrder(tx: Prisma.TransactionClient): Promise<number> {
+  const { _max } = await tx.drama.aggregate({ _max: { sortOrder: true } });
   return (_max.sortOrder ?? -1) + 1;
 }
+
+type EnrichedDrama = Awaited<ReturnType<typeof getDramaDetailsByTmdbId>>;
+
+/** Metadata columns for a new library record. */
+function newDramaData(enriched: EnrichedDrama, region: string) {
+  return {
+    tmdbId: enriched.tmdbId,
+    title: enriched.title,
+    originalTitle: enriched.originalTitle,
+    country: enriched.country,
+    overview: enriched.overview,
+    posterPath: enriched.posterPath,
+    backdropPath: enriched.backdropPath,
+    releaseYear: enriched.releaseYear,
+    genres: enriched.genres,
+    cast: enriched.cast,
+    watchProviders: serializeWatchProviders(enriched.watchProviders, region),
+    watchProvidersSyncedAt: new Date(),
+  };
+}
+
+export type AddDramaResult =
+  | { alreadyInLibrary: false; id: string; restored: boolean }
+  | { alreadyInLibrary: true; id: string; status: WatchStatus };
 
 export async function reorderPlanToWatch(orderedIds: string[]) {
   return runAction("reorderPlanToWatch", async () => {
@@ -164,56 +190,67 @@ export async function setSeasonStatus(dramaId: string, seasonNumber: number, sta
   });
 }
 
+/**
+ * Adds a TMDB title. An active title already in the library is never changed:
+ * the result says so instead. A removed title is restored with the requested
+ * status and a fresh queue position (the end, or the top with `topOfQueue`).
+ */
 export async function addDramaFromTmdb(
   suggestion: DramaSuggestion,
   status: typeof WatchStatus.PLAN_TO_WATCH | typeof WatchStatus.COMPLETED,
   liked?: boolean,
   topOfQueue = false,
-) {
+): Promise<ActionResult<AddDramaResult>> {
   return runAction("addDramaFromTmdb", async () => {
     validSuggestion(suggestion); validStatus(status);
     if (status !== WatchStatus.PLAN_TO_WATCH && status !== WatchStatus.COMPLETED) throw new ActionError("Invalid add status");
     if (liked !== undefined) validBoolean(liked);
     validBoolean(topOfQueue);
     if (topOfQueue && status !== WatchStatus.PLAN_TO_WATCH) throw new ActionError("Only watchlist titles can be prioritized");
-    const enriched = await enrichFromTmdb(suggestion);
-    const region = (await getStreamingPreferences()).region;
-    const sortOrder = await nextSortOrder();
 
-    const drama = await prisma.$transaction(async (tx) => {
-      const saved = await tx.drama.upsert({
-        where: { tmdbId: suggestion.tmdbId },
-        update: {
-          removedAt: null,
-          status,
-          lastWatched: status === WatchStatus.COMPLETED ? todayDateOnly() : undefined,
-          ...(liked !== undefined && { liked }),
-        },
-        create: {
-          tmdbId: enriched.tmdbId,
-          title: enriched.title,
-          originalTitle: enriched.originalTitle,
-          country: enriched.country,
-          overview: enriched.overview,
-          posterPath: enriched.posterPath,
-          backdropPath: enriched.backdropPath,
-          releaseYear: enriched.releaseYear,
-          genres: enriched.genres,
-          cast: enriched.cast,
-          watchProviders: serializeWatchProviders(enriched.watchProviders, region),
-          watchProvidersSyncedAt: new Date(),
-          status,
-          lastWatched: status === WatchStatus.COMPLETED ? todayDateOnly() : null,
-          sortOrder,
-          ...(liked !== undefined && { liked }),
-        },
-      });
-      if (topOfQueue) await moveToTopOfQueue(tx, saved.id);
-      return saved;
+    // Answer "already in library" without TMDB, so it works during an outage.
+    const known = await prisma.drama.findUnique({ where: { tmdbId: suggestion.tmdbId }, select: { id: true, status: true, removedAt: true } });
+    if (known && !known.removedAt) return { alreadyInLibrary: true as const, id: known.id, status: known.status };
+    // Restoring keeps the stored metadata, so only new titles need TMDB.
+    const enriched = known ? null : await enrichFromTmdb(suggestion);
+    const region = (await getStreamingPreferences()).region;
+
+    const result = await prisma.$transaction(async (tx): Promise<AddDramaResult> => {
+      // Re-check inside the transaction: another request may have added it meanwhile.
+      const current = await tx.drama.findUnique({ where: { tmdbId: suggestion.tmdbId } });
+      if (current && !current.removedAt) return { alreadyInLibrary: true, id: current.id, status: current.status };
+      const sortOrder = await nextSortOrder(tx);
+      let id: string;
+      if (current) {
+        await tx.drama.update({
+          where: { id: current.id },
+          data: {
+            removedAt: null,
+            status,
+            sortOrder,
+            ...(status === WatchStatus.COMPLETED && !current.lastWatched && { lastWatched: todayDateOnly() }),
+            ...(liked !== undefined && { liked }),
+          },
+        });
+        id = current.id;
+      } else {
+        if (!enriched) throw new ActionError("Your library changed while adding. Please retry.");
+        ({ id } = await tx.drama.create({
+          data: {
+            ...newDramaData(enriched, region),
+            status,
+            lastWatched: status === WatchStatus.COMPLETED ? todayDateOnly() : null,
+            sortOrder,
+            ...(liked !== undefined && { liked }),
+          },
+        }));
+      }
+      if (topOfQueue) await moveToTopOfQueue(tx, id);
+      return { alreadyInLibrary: false, id, restored: Boolean(current) };
     });
 
-    revalidatePath("/");
-    return drama.id;
+    if (!result.alreadyInLibrary) revalidatePath("/", "layout");
+    return result;
   });
 }
 

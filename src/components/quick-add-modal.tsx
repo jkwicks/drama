@@ -8,8 +8,8 @@ import { CheckIcon, ClapperboardIcon, Loader2Icon, PlusIcon } from "lucide-react
 import { addDramaFromTmdb } from "@/app/actions"
 import { unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
-import { COUNTRY_LABELS } from "@/lib/labels"
-import type { DramaSuggestion } from "@/lib/tmdb"
+import { COUNTRY_LABELS, STATUS_LABELS } from "@/lib/labels"
+import type { SearchResult } from "@/app/api/tmdb/search/route"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 
 import { Button } from "@/components/ui/button"
@@ -28,10 +28,11 @@ export function QuickAddModal() {
   const feedback = useMutationFeedback()
   const [open, setOpen] = React.useState(false)
   const [query, setQuery] = React.useState("")
-  const [results, setResults] = React.useState<DramaSuggestion[]>([])
+  const [results, setResults] = React.useState<SearchResult[]>([])
   const [loading, setLoading] = React.useState(false)
   const [pendingId, setPendingId] = React.useState<number | null>(null)
-  const [addedIds, setAddedIds] = React.useState<Set<number>>(new Set())
+  // Outcome of each add in this session: added, or found already in the library.
+  const [outcomes, setOutcomes] = React.useState<Map<number, { added: true } | { added: false; status: WatchStatus }>>(new Map())
 
   const [searchError, setSearchError] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
@@ -52,7 +53,7 @@ export function QuickAddModal() {
       setLoading(true)
       fetch(`/api/tmdb/search?q=${encodeURIComponent(trimmed)}`, { signal: controller.signal })
         .then(res => { if (!res.ok) throw new Error("Search failed"); return res.json() })
-        .then((data: { results: DramaSuggestion[] }) => {
+        .then((data: { results: SearchResult[] }) => {
           if (active && generation.current === id) setResults(data.results)
         })
         .catch(() => {
@@ -66,14 +67,14 @@ export function QuickAddModal() {
   }, [query, open, attempt])
 
   async function handleAdd(
-    suggestion: DramaSuggestion,
+    suggestion: SearchResult,
     status: typeof WatchStatus.PLAN_TO_WATCH | typeof WatchStatus.COMPLETED
   ) {
     setPendingId(suggestion.tmdbId)
     feedback.clear()
     try {
-      unwrap(await addDramaFromTmdb(suggestion, status, undefined, status === WatchStatus.PLAN_TO_WATCH && topOfQueue))
-      setAddedIds((prev) => new Set(prev).add(suggestion.tmdbId))
+      const result = unwrap(await addDramaFromTmdb(suggestion, status, undefined, status === WatchStatus.PLAN_TO_WATCH && topOfQueue))
+      setOutcomes((prev) => new Map(prev).set(suggestion.tmdbId, result.alreadyInLibrary ? { added: false, status: result.status } : { added: true }))
     } catch (error) {
       feedback.fail(() => handleAdd(suggestion, status), error)
     } finally {
@@ -92,7 +93,7 @@ export function QuickAddModal() {
       feedback.clear()
       setQuery("")
       setResults([])
-      setAddedIds(new Set())
+      setOutcomes(new Map())
     }
   }
 
@@ -141,7 +142,8 @@ export function QuickAddModal() {
 
           <ul className="flex flex-col gap-2 py-2">
             {results.map((item) => {
-              const isAdded = addedIds.has(item.tmdbId)
+              const outcome = outcomes.get(item.tmdbId)
+              const libraryStatus = outcome && !outcome.added ? outcome.status : !outcome ? item.library?.status : undefined
               const isPending = pendingId === item.tmdbId
 
               return (
@@ -175,7 +177,11 @@ export function QuickAddModal() {
                     </p>
                   </div>
 
-                  {isAdded ? (
+                  {libraryStatus ? (
+                    <span className="shrink-0 pr-1 text-right text-xs font-medium text-muted-foreground">
+                      In library · {STATUS_LABELS[libraryStatus]}
+                    </span>
+                  ) : outcome?.added ? (
                     <span className="flex items-center gap-1 pr-1 text-xs font-medium text-emerald-400">
                       <CheckIcon className="size-3.5" />
                       Added

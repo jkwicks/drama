@@ -75,7 +75,7 @@ test('Invalid action payloads fail before any write or enrichment', async () => 
 
 test('Add requires successful enrichment and leaves the database untouched on outage', async () => {
   let writes = 0;
-  const api = actions({ upsert() { writes++; } }, async (_suggestion, options) => {
+  const api = actions({ findUnique: async () => null, create() { writes++; } }, async (_suggestion, options) => {
     assert.equal(options.strict, true);
     throw new Error('Outage');
   });

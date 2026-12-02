@@ -17,6 +17,7 @@ import { WatchStatus } from "@/generated/prisma/enums"
 import type { CatalogItem } from "@/lib/catalog"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 import { cn } from "@/lib/utils"
+import { alreadyInLibraryLabel } from "@/lib/labels"
 
 import { Button } from "@/components/ui/button"
 import { ShowDetailsDialog } from "@/components/show-details-dialog"
@@ -59,6 +60,7 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
   )
   const [pendingAction, setPendingAction] = React.useState<AddAction | null>(null)
   const [imageFailed, setImageFailed] = React.useState(false)
+  const [notice, setNotice] = React.useState<string | null>(null)
 
   async function handleToggle(action: AddAction) {
     if (pendingAction || activeAction === action) return
@@ -69,7 +71,7 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
       if (dramaId) {
         unwrap(await setDramaStatusAndLiked(dramaId, status, liked))
       } else {
-        const id = unwrap(await addDramaFromTmdb(
+        const result = unwrap(await addDramaFromTmdb(
           {
             tmdbId: item.tmdbId,
             title: item.title,
@@ -81,7 +83,12 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
           status,
           liked,
         ))
-        setDramaId(id)
+        setDramaId(result.id)
+        if (result.alreadyInLibrary) {
+          // Added elsewhere since this page loaded; nothing was changed.
+          setNotice(alreadyInLibraryLabel(result.status))
+          return
+        }
       }
       setActiveAction(action)
     } catch (error) {
@@ -140,6 +147,7 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
 
       <div className="flex flex-1 flex-col gap-2 p-3">
         {feedback.message}
+        {notice && <p role="status" className="text-xs font-medium text-muted-foreground">{notice}</p>}
 
         <div>
           <h3 className="line-clamp-2 min-h-[2.5em] text-sm leading-tight font-semibold tracking-tight text-foreground">
