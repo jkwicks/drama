@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { tmdb, inferCountry } from "@/lib/tmdb";
+import { localDateString } from "@/lib/date";
 
 const ORIGIN_COUNTRIES = "KR|CN|TW|HK";
 const MAX_TMDB_PAGE = 500;
@@ -60,7 +61,9 @@ export async function getUpcomingPage(
   const existing = new Set(
     dramas.map((d) => d.tmdbId).filter((id): id is number => id !== null),
   );
-  const today = new Date().toISOString().slice(0, 10);
+  // The local calendar date. toISOString() gives the UTC date, which is still
+  // yesterday during the morning in Australia.
+  const today = localDateString();
 
   try {
     const { data } = await tmdb.get<TmdbDiscoverResponse>("/discover/tv", {

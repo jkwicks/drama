@@ -10,7 +10,7 @@ import {
   getDramaDetailsByTmdbId,
   type DramaSuggestion,
 } from "@/lib/tmdb";
-import { monthYearToDate } from "@/lib/date";
+import { monthYearToDate, todayDateOnly } from "@/lib/date";
 import { serializeWatchProviders } from "@/lib/watch-providers";
 import { serializeWatchedSeasons, parseSeasonStatuses, validateSeasonStatuses, seasonSummaryStatus, type SeasonStatus, type SeasonStatuses } from "@/lib/watched-seasons";
 import { WatchStatus } from "@/generated/prisma/enums";
@@ -85,7 +85,7 @@ export async function setDramaStatus(id: string, status: WatchStatus) {
       where: { id },
       data: {
         status,
-        lastWatched: status === WatchStatus.COMPLETED ? new Date() : undefined,
+        lastWatched: status === WatchStatus.COMPLETED ? todayDateOnly() : undefined,
       },
     });
     revalidatePath("/");
@@ -123,7 +123,7 @@ export async function setDramaStatusAndLiked(id: string, status: WatchStatus, li
       data: {
         status,
         liked,
-        lastWatched: status === WatchStatus.COMPLETED ? new Date() : undefined,
+        lastWatched: status === WatchStatus.COMPLETED ? todayDateOnly() : undefined,
       },
     });
     revalidatePath("/");
@@ -152,7 +152,7 @@ export async function setSeasonStatus(dramaId: string, seasonNumber: number, sta
           seasonStatuses: JSON.stringify(statuses),
           watchedSeasons: serializeWatchedSeasons(Object.entries(statuses).filter(([, value]) => value === "COMPLETED").map(([number]) => Number(number))),
           status: seasonSummaryStatus(statuses),
-          lastWatched: status === "COMPLETED" ? new Date() : undefined,
+          lastWatched: status === "COMPLETED" ? todayDateOnly() : undefined,
         },
       });
       if (result.count) {
@@ -186,7 +186,7 @@ export async function addDramaFromTmdb(
         update: {
           removedAt: null,
           status,
-          lastWatched: status === WatchStatus.COMPLETED ? new Date() : undefined,
+          lastWatched: status === WatchStatus.COMPLETED ? todayDateOnly() : undefined,
           ...(liked !== undefined && { liked }),
         },
         create: {
@@ -203,7 +203,7 @@ export async function addDramaFromTmdb(
           watchProviders: serializeWatchProviders(enriched.watchProviders, region),
           watchProvidersSyncedAt: new Date(),
           status,
-          lastWatched: status === WatchStatus.COMPLETED ? new Date() : null,
+          lastWatched: status === WatchStatus.COMPLETED ? todayDateOnly() : null,
           sortOrder,
           ...(liked !== undefined && { liked }),
         },
@@ -401,7 +401,7 @@ export async function setCompletionDate(id: string, date: string | null) {
   return runAction("setCompletionDate", async () => {
     validId(id);
     if (date !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)) throw new ActionError("Invalid completion date");
-    await prisma.drama.update({ where: { id }, data: { lastWatched: date ? new Date(date) : null } });
+    await prisma.drama.update({ where: { id }, data: { lastWatched: date ? new Date(`${date}T00:00:00.000Z`) : null } });
     revalidatePath("/");
   });
 }

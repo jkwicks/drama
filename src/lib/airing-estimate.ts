@@ -1,3 +1,5 @@
+import { formatDateOnly } from "@/lib/date";
+
 const DEFAULT_CADENCE_DAYS = 7;
 const DAY_MS = 86_400_000;
 const ACTIVE_TMDB_STATUSES = new Set(["Returning Series", "In Production", "Planned"]);
@@ -56,10 +58,7 @@ export function estimateCompletion(
   );
 
   return {
-    label: `~${remaining} ep${remaining === 1 ? "" : "s"} left · finishes ~${estimatedFinishDate.toLocaleDateString(
-      "en-US",
-      { month: "short", year: "numeric" },
-    )}`,
+    label: `~${remaining} ep${remaining === 1 ? "" : "s"} left · finishes ~${formatDateOnly(estimatedFinishDate, { month: "short", year: "numeric" })}`,
     estimatedFinishDate,
     confidence,
   };

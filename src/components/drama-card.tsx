@@ -15,6 +15,7 @@ import { unwrap, type ActionResult } from "@/lib/action-result"
 import { parseSeasonStatuses } from "@/lib/watched-seasons"
 import { STATUS_LABELS } from "@/lib/labels"
 import { estimateCompletion } from "@/lib/airing-estimate"
+import { formatDateOnly } from "@/lib/date"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 import { isWatchProvidersStale, parseWatchProviders } from "@/lib/watch-providers"
 import { cn } from "@/lib/utils"
@@ -213,6 +214,11 @@ export function DramaCard({
           <p className="mt-0.5 text-xs font-medium text-muted-foreground">
             {optimistic.releaseYear ?? "—"}
           </p>
+          {optimistic.lastWatched && (
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Completed {formatDateOnly(optimistic.lastWatched)}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-1">

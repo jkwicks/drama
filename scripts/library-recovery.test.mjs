@@ -42,6 +42,8 @@ function setup() {
   } };
   const seasonHelpers = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/watched-seasons.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: seasonHelpers });
+  const date = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/date.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: date, Date });
   const actionResult = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/action-result.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: actionResult, console: { error() {} } });
   const dependencies = {
@@ -49,7 +51,7 @@ function setup() {
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU' }) },
     '@/lib/queue': {}, '@/lib/prisma': { prisma },
     '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => ({ ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }) },
-    '@/lib/date': {}, '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
+    '@/lib/date': date, '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasonHelpers, '@/generated/prisma/enums': { WatchStatus: statuses },
     '@/lib/action-result': actionResult,
   };

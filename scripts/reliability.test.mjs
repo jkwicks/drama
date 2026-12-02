@@ -24,13 +24,14 @@ const suggestion = { tmdbId: 1, title: 'Show', originalTitle: null, posterPath: 
 const seasons = load('src/lib/watched-seasons.ts', {});
 const services = load('src/lib/services.ts', {});
 const actionResult = load('src/lib/action-result.ts', {});
+const date = load('src/lib/date.ts', {});
 const rejected = async call => { const result = await call(); assert.equal(result.ok, false, 'expected { ok: false }'); return result.error; };
 function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) {
   return load('src/app/actions.ts', {
     'next/cache': { revalidatePath() {} }, 'next/headers': {},
     '@/lib/streaming-preferences': streaming,
     '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama } },
-    '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': {},
+    '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': date,
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/watched-seasons': seasons, '@/generated/prisma/enums': { WatchStatus: status },
     '@/lib/action-result': actionResult,
@@ -141,7 +142,7 @@ test('Upcoming sends date order and page, separates undated titles, and preserve
   const calls = [];
   let fail = false;
   const api = load('src/lib/discover.ts', {
-    '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { findMany: async () => [{ tmdbId: 1 }] } } },
+    '@/lib/date': date, '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { findMany: async () => [{ tmdbId: 1 }] } } },
     '@/lib/tmdb': { inferCountry: () => 'KR', tmdb: { get: async (_path, { params }) => {
       if (fail) throw new Error('Outage');
       calls.push(params);
@@ -157,6 +158,7 @@ test('Upcoming sends date order and page, separates undated titles, and preserve
   assert.equal(calls[0].sort_by, 'first_air_date.asc');
   assert.equal(calls[0].page, 2);
   assert.equal(calls[0].include_null_first_air_dates, false);
+  assert.equal(calls[0]['first_air_date.gte'], date.localDateString());
   const undated = await api.getUpcomingPage({ undated: true });
   assert.equal(undated.discoveries[0].tmdbId, 2);
   assert.equal(calls[1].include_null_first_air_dates, true);

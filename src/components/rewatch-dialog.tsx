@@ -10,6 +10,7 @@ import { WatchStatus } from "@/generated/prisma/enums"
 import { setDramaStatus } from "@/app/actions"
 import { unwrap } from "@/lib/action-result"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
+import { formatDateOnly } from "@/lib/date"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -118,7 +119,7 @@ export function RewatchDialog({ dramas }: { dramas: Drama[] }) {
                 <p className="text-xs text-muted-foreground">
                   {pick.releaseYear ?? "Unknown year"}
                   {pick.lastWatched &&
-                    ` · last watched ${pick.lastWatched.toLocaleDateString("en-US", { month: "short", year: "numeric" })}`}
+                    ` · completed ${formatDateOnly(pick.lastWatched)}`}
                 </p>
                 {pick.overview && (
                   <p className="mt-1.5 line-clamp-4 text-xs text-muted-foreground">
