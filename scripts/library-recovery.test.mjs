@@ -316,3 +316,13 @@ test('Clearing the only season of a Completed show keeps it Completed', async ()
   assert.equal(db.prepare('SELECT status FROM Drama WHERE id = ?').get('b').status, 'COMPLETED', 'setting a season is an explicit change; clearing it changes nothing more');
   db.close();
 });
+
+test('Browse "Plan to Watch" on a liked, completed title keeps the like', async () => {
+  const { actions, db } = setup();
+  await actions.importLibrary(backup([row('a', 1)]), 'skip');
+  await actions.setDramaStatusAndLiked('a', 'PLAN_TO_WATCH');
+  assert.deepEqual(db.prepare('SELECT status, liked, lastWatched FROM Drama').get(), { status: 'PLAN_TO_WATCH', liked: 1, lastWatched: '2026-01-01T00:00:00.000Z' });
+  await actions.setDramaStatusAndLiked('a', 'COMPLETED', false);
+  assert.equal(db.prepare('SELECT liked FROM Drama').get().liked, 0, 'an explicit value still applies');
+  db.close();
+});

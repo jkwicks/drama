@@ -146,11 +146,13 @@ export async function setDramaLiked(id: string, liked: boolean) {
   });
 }
 
-export async function setDramaStatusAndLiked(id: string, status: WatchStatus, liked: boolean) {
+/** Sets the status, and `liked` only when given: omitting it leaves your like unchanged. */
+export async function setDramaStatusAndLiked(id: string, status: WatchStatus, liked?: boolean) {
   return runAction("setDramaStatusAndLiked", async () => {
-    validId(id); validStatus(status); validBoolean(liked);
+    validId(id); validStatus(status);
+    if (liked !== undefined) validBoolean(liked);
     await prisma.$transaction(async (tx) => {
-      await tx.drama.update({ where: { id }, data: { status, liked } });
+      await tx.drama.update({ where: { id }, data: { status, ...(liked !== undefined && { liked }) } });
       if (status === WatchStatus.COMPLETED) await stampFirstCompletion(tx, id);
     });
     revalidatePath("/");

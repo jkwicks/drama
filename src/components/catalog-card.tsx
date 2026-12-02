@@ -17,7 +17,7 @@ import { WatchStatus } from "@/generated/prisma/enums"
 import type { CatalogItem } from "@/lib/catalog"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 import { cn } from "@/lib/utils"
-import { alreadyInLibraryLabel } from "@/lib/labels"
+import { STATUS_LABELS, alreadyInLibraryLabel } from "@/lib/labels"
 
 import { Button } from "@/components/ui/button"
 import { ShowDetailsDialog } from "@/components/show-details-dialog"
@@ -30,11 +30,12 @@ const COUNTRY_ACCENT: Record<string, string> = {
 
 type AddAction = "plan" | "watched" | "watchedLiked"
 
+// `liked` is omitted for "Plan to Watch" so planning a rewatch keeps your like.
 const ACTION_STATE: Record<
   AddAction,
-  { status: typeof WatchStatus.PLAN_TO_WATCH | typeof WatchStatus.COMPLETED; liked: boolean }
+  { status: typeof WatchStatus.PLAN_TO_WATCH | typeof WatchStatus.COMPLETED; liked?: boolean }
 > = {
-  plan: { status: WatchStatus.PLAN_TO_WATCH, liked: false },
+  plan: { status: WatchStatus.PLAN_TO_WATCH },
   watched: { status: WatchStatus.COMPLETED, liked: false },
   watchedLiked: { status: WatchStatus.COMPLETED, liked: true },
 }
@@ -44,6 +45,9 @@ const ACTION_LABEL: Record<AddAction, string> = {
   watched: "Watched",
   watchedLiked: "Watched & liked",
 }
+
+/** Statuses these add buttons can't represent: the card shows a badge instead. */
+const BADGE_STATUSES = new Set<WatchStatus>([WatchStatus.WATCHING, WatchStatus.DROPPED])
 
 function actionFromLibrary(library: CatalogItem["library"]): AddAction | null {
   if (!library) return null
@@ -61,6 +65,7 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
   const [pendingAction, setPendingAction] = React.useState<AddAction | null>(null)
   const [imageFailed, setImageFailed] = React.useState(false)
   const [notice, setNotice] = React.useState<string | null>(null)
+  const [libraryStatus, setLibraryStatus] = React.useState<WatchStatus | null>(item.library?.status ?? null)
 
   async function handleToggle(action: AddAction) {
     if (pendingAction || activeAction === action) return
@@ -86,11 +91,13 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
         setDramaId(result.id)
         if (result.alreadyInLibrary) {
           // Added elsewhere since this page loaded; nothing was changed.
-          setNotice(alreadyInLibraryLabel(result.status))
+          setLibraryStatus(result.status)
+          if (!BADGE_STATUSES.has(result.status)) setNotice(alreadyInLibraryLabel(result.status))
           return
         }
       }
       setActiveAction(action)
+      setLibraryStatus(status)
     } catch (error) {
       feedback.fail(() => handleToggle(action), error)
     } finally {
@@ -195,69 +202,85 @@ export function CatalogCard({ item }: { item: CatalogItem }) {
           </p>
         )}
 
-        <div className="mt-auto flex gap-1.5 pt-1">
-          <Button
-            size="icon-sm"
-            variant="outline"
-            className={cn(
-              "flex-1",
-              activeAction === "plan" && "border-violet-400 bg-violet-500/15 text-violet-300",
-            )}
-            disabled={pendingAction !== null}
-            aria-pressed={activeAction === "plan"}
-            aria-label={ACTION_LABEL.plan}
-            title={ACTION_LABEL.plan}
-            onClick={() => handleToggle("plan")}
-          >
-            {pendingAction === "plan" ? (
-              <Loader2Icon className="size-3.5 animate-spin" />
-            ) : (
-              <BookmarkPlusIcon className="size-3.5" />
-            )}
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="outline"
-            className={cn(
-              "flex-1 text-emerald-400",
-              activeAction === "watched" && "border-emerald-400 bg-emerald-500/15",
-            )}
-            disabled={pendingAction !== null}
-            aria-pressed={activeAction === "watched"}
-            aria-label={ACTION_LABEL.watched}
-            title={ACTION_LABEL.watched}
-            onClick={() => handleToggle("watched")}
-          >
-            {pendingAction === "watched" ? (
-              <Loader2Icon className="size-3.5 animate-spin" />
-            ) : (
-              <CheckIcon className="size-3.5" />
-            )}
-          </Button>
-          <Button
-            size="icon-sm"
-            variant="outline"
-            className={cn(
-              "flex-1 text-rose-400",
-              activeAction === "watchedLiked" && "border-rose-400 bg-rose-500/15",
-            )}
-            disabled={pendingAction !== null}
-            aria-pressed={activeAction === "watchedLiked"}
-            aria-label={ACTION_LABEL.watchedLiked}
-            title={ACTION_LABEL.watchedLiked}
-            onClick={() => handleToggle("watchedLiked")}
-          >
-            {pendingAction === "watchedLiked" ? (
-              <Loader2Icon className="size-3.5 animate-spin" />
-            ) : (
-              <HeartIcon
-                className="size-3.5"
-                fill={activeAction === "watchedLiked" ? "currentColor" : "none"}
-                strokeWidth={activeAction === "watchedLiked" ? 0 : 1.75}
-              />
-            )}
-          </Button>
-        </div>
+        {libraryStatus && BADGE_STATUSES.has(libraryStatus) ? (
+          <div className="mt-auto pt-1">
+            <span
+              className={cn(
+                "flex h-8 items-center justify-center rounded-md border text-xs font-medium",
+                libraryStatus === WatchStatus.WATCHING
+                  ? "border-sky-400/60 bg-sky-500/10 text-sky-300"
+                  : "border-white/15 bg-muted/40 text-muted-foreground",
+              )}
+              title="Change this title's status from your Library"
+            >
+              {STATUS_LABELS[libraryStatus]}
+            </span>
+          </div>
+        ) : (
+          <div className="mt-auto flex gap-1.5 pt-1">
+            <Button
+              size="icon-sm"
+              variant="outline"
+              className={cn(
+                "flex-1",
+                activeAction === "plan" && "border-violet-400 bg-violet-500/15 text-violet-300",
+              )}
+              disabled={pendingAction !== null}
+              aria-pressed={activeAction === "plan"}
+              aria-label={ACTION_LABEL.plan}
+              title={ACTION_LABEL.plan}
+              onClick={() => handleToggle("plan")}
+            >
+              {pendingAction === "plan" ? (
+                <Loader2Icon className="size-3.5 animate-spin" />
+              ) : (
+                <BookmarkPlusIcon className="size-3.5" />
+              )}
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="outline"
+              className={cn(
+                "flex-1 text-emerald-400",
+                activeAction === "watched" && "border-emerald-400 bg-emerald-500/15",
+              )}
+              disabled={pendingAction !== null}
+              aria-pressed={activeAction === "watched"}
+              aria-label={ACTION_LABEL.watched}
+              title={ACTION_LABEL.watched}
+              onClick={() => handleToggle("watched")}
+            >
+              {pendingAction === "watched" ? (
+                <Loader2Icon className="size-3.5 animate-spin" />
+              ) : (
+                <CheckIcon className="size-3.5" />
+              )}
+            </Button>
+            <Button
+              size="icon-sm"
+              variant="outline"
+              className={cn(
+                "flex-1 text-rose-400",
+                activeAction === "watchedLiked" && "border-rose-400 bg-rose-500/15",
+              )}
+              disabled={pendingAction !== null}
+              aria-pressed={activeAction === "watchedLiked"}
+              aria-label={ACTION_LABEL.watchedLiked}
+              title={ACTION_LABEL.watchedLiked}
+              onClick={() => handleToggle("watchedLiked")}
+            >
+              {pendingAction === "watchedLiked" ? (
+                <Loader2Icon className="size-3.5 animate-spin" />
+              ) : (
+                <HeartIcon
+                  className="size-3.5"
+                  fill={activeAction === "watchedLiked" ? "currentColor" : "none"}
+                  strokeWidth={activeAction === "watchedLiked" ? 0 : 1.75}
+                />
+              )}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   )
