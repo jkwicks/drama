@@ -1,7 +1,6 @@
 "use client"
 
 import { useUrlState } from "@/lib/use-url-state"
-import { LibraryTools } from "@/components/library-tools"
 import { Button } from "@/components/ui/button"
 import * as React from "react"
 import { useMutationFeedback } from "@/components/mutation-feedback"
@@ -39,7 +38,6 @@ import { SuggestNextDialog } from "@/components/suggest-next-dialog"
 import { RecommendNextDialog } from "@/components/recommend-next-dialog"
 import { RewatchDialog } from "@/components/rewatch-dialog"
 import { BackfillDialog } from "@/components/backfill-dialog"
-import { RefreshLibraryDialog } from "@/components/refresh-library-dialog"
 import { DiscoverDialog } from "@/components/discover-dialog"
 
 import { seasonStatusesFromViewings } from "@/lib/progress-rules"
@@ -157,7 +155,7 @@ export function DramaBoard({ dramas }: { dramas: LibraryDrama[] }) {
         <div className="flex items-center gap-2">
           <TvIcon className="size-6 shrink-0 text-violet-400" />
           <h1 className="text-lg font-semibold tracking-tight text-foreground">
-            My Dramas
+            Library
           </h1>
         </div>
 
@@ -181,7 +179,7 @@ export function DramaBoard({ dramas }: { dramas: LibraryDrama[] }) {
           </summary>
           <div className="flex flex-wrap gap-2 py-2">
             <SuggestNextDialog dramas={dramas} /><RecommendNextDialog /><RewatchDialog dramas={dramas} />
-            <BackfillDialog /><RefreshLibraryDialog /><DiscoverDialog /><LibraryTools />
+            <BackfillDialog /><DiscoverDialog />
           </div>
         </details>
         <div className="flex flex-wrap gap-3">

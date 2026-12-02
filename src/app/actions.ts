@@ -99,7 +99,7 @@ export async function reorderPlanToWatch(orderedIds: string[]) {
       const total = await tx.drama.count({ where: { status: WatchStatus.PLAN_TO_WATCH, removedAt: null } });
       if (total !== orderedIds.length) throw new ActionError("Queue changed. Refresh and retry.");
     });
-    revalidatePath("/");
+    revalidatePath("/", "layout");
   });
 }
 
@@ -107,7 +107,7 @@ export async function moveDramaToTopOfQueue(id: string) {
   return runAction("moveDramaToTopOfQueue", async () => {
     validId(id);
     await prisma.$transaction(tx => moveToTopOfQueue(tx, id));
-    revalidatePath("/");
+    revalidatePath("/", "layout");
   });
 }
 
@@ -119,7 +119,7 @@ export async function setDramaRating(id: string, rating: number | null) {
       where: { id },
       data: { rating },
     });
-    revalidatePath("/");
+    revalidatePath("/", "layout");
   });
 }
 
@@ -130,7 +130,7 @@ export async function setDramaLiked(id: string, liked: boolean) {
       where: { id },
       data: { liked },
     });
-    revalidatePath("/");
+    revalidatePath("/", "layout");
   });
 }
 
@@ -336,7 +336,7 @@ export async function refreshLibrary(ids?: string[]): Promise<ActionResult<{
       await sleep(200);
     }
 
-    revalidatePath("/");
+    revalidatePath("/", "layout");
     return { updated, failed, total: dramas.length, failures };
   });
 }

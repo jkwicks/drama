@@ -35,9 +35,9 @@ export function RefreshLibraryDialog() {
     finally { runningRef.current = false; setRunning(false) }
   }
   return <Dialog open={open} onOpenChange={setOpen}>
-    <Button variant="outline" onClick={() => setOpen(true)}>Refresh Library</Button>
+    <Button variant="outline" onClick={() => setOpen(true)}>Refresh library</Button>
     <DialogContent className="max-h-[85vh] overflow-y-auto" showCloseButton>
-      <DialogHeader><DialogTitle>Refresh Library</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle>Refresh library</DialogTitle></DialogHeader>
       <p className="text-sm text-muted-foreground">Refresh metadata, streaming availability and airing information. Closing this dialog leaves the refresh running.</p>
       <progress className="w-full" value={progress.done} max={progress.total || 1} aria-label="Library refresh progress" />
       <p role="status" className="text-sm">{progress.done} / {progress.total} · {message}</p>

@@ -4,6 +4,7 @@ import type { Drama } from "@/generated/prisma/client"
 import type { DramaSuggestion } from "@/lib/tmdb"
 import { moveDramaToTopOfQueue, removeDrama, restoreDrama, setCompletionDate, replaceDramaMatch } from "@/app/actions"
 import { ActionError, errorMessage, unwrap } from "@/lib/action-result"
+import { showToast } from "@/components/toast"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -40,7 +41,7 @@ export function EditDramaDialog({ drama }: { drama: Drama }) {
         <p className="text-sm text-muted-foreground">Replacing the match preserves rating, likes, status and completion date. Season progress and airing data reset for the new show.</p>
         <Button disabled={!query.trim()} onClick={() => void run(async () => { const res = await fetch(`/api/tmdb/search?q=${encodeURIComponent(query)}`); if (!res.ok) throw new ActionError("Couldn’t search TMDB. Please retry."); const data = await res.json(); setResults(data.results ?? data.suggestions ?? []); setMessage("Choose a match to replace this title.") })}>Search matches</Button>
         {results.map(result => <Button key={result.tmdbId} variant="outline" onClick={() => void run(async () => { unwrap(await replaceDramaMatch(drama.id, result)); setResults([]); setMessage("TMDB match replaced.") })}>{result.title} ({result.releaseYear ?? "Unknown year"})</Button>)}
-        {removed ? <Button onClick={() => void run(async () => { unwrap(await restoreDrama(drama.id)); setRemoved(false); setMessage("Restored.") })}>Undo removal</Button> : <Button variant="destructive" onClick={() => void run(async () => { unwrap(await removeDrama(drama.id)); window.dispatchEvent(new CustomEvent("drama-removed", { detail: drama.id })); setRemoved(true); setMessage("Removed. Restore anytime from Backup & recovery.") })}>Remove from library</Button>}
+        {removed ? <Button onClick={() => void run(async () => { unwrap(await restoreDrama(drama.id)); setRemoved(false); setMessage("Restored.") })}>Undo removal</Button> : <Button variant="destructive" onClick={() => void run(async () => { unwrap(await removeDrama(drama.id)); showToast({ message: `Removed “${drama.title}”.`, action: { label: "Undo", run: async () => { unwrap(await restoreDrama(drama.id)) } } }); setRemoved(true); setMessage("Removed. Restore anytime from Backup & recovery.") })}>Remove from library</Button>}
       </fieldset>
       <p role="status" className="text-sm">{busy ? "Working…" : message}</p>
     </DialogContent>
