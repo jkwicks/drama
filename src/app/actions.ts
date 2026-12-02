@@ -265,58 +265,71 @@ export interface BackfillEntry {
   year: number | null;
 }
 
+export interface BackfillResult {
+  committed: number;
+  failed: number;
+  skipped: number;
+  successfulIds: string[];
+  failedIds: string[];
+  /** Entries whose title is already active in the library. They are left untouched. */
+  skippedIds: string[];
+}
+
 /**
  * Bulk-commits confirmed watch-history matches (from Backfill's Search and
  * Paste List tabs alike) — unlike seed.ts, every entry here has already been
  * confirmed by the user rather than blindly trusting a top search result.
+ *
+ * Titles already active in the library are skipped, never overwritten. A
+ * removed title is restored as Completed with the entered date (or its old
+ * date when none is entered) and a fresh queue position.
  */
 export async function bulkCommitBackfill(
   entries: BackfillEntry[],
-): Promise<ActionResult<{ committed: number; failed: number; successfulIds: string[]; failedIds: string[] }>> {
+): Promise<ActionResult<BackfillResult>> {
   return runAction("bulkCommitBackfill", async () => {
     if (!Array.isArray(entries) || entries.length > 1000) throw new ActionError("Invalid backfill entries");
     entries.forEach(entry => validId(entry?.id));
     if (new Set(entries.map(entry => entry.id)).size !== entries.length) throw new ActionError("Duplicate backfill IDs");
     const successfulIds: string[] = [];
     const failedIds: string[] = [];
+    const skippedIds: string[] = [];
+    const region = (await getStreamingPreferences()).region;
 
     for (const entry of entries) {
+      let calledTmdb = false;
       try {
         validId(entry.id); validSuggestion(entry.suggestion);
         if ((entry.month === null) !== (entry.year === null) ||
             (entry.month !== null && (!Number.isInteger(entry.month) || entry.month < 1 || entry.month > 12)) ||
             (entry.year !== null && (!Number.isInteger(entry.year) || entry.year < 1900 || entry.year > new Date().getFullYear()))) throw new ActionError("Invalid completion date");
-        const enriched = await getDramaDetailsByTmdbId(entry.suggestion, { strict: true });
         const lastWatched =
           entry.month !== null && entry.year !== null
             ? monthYearToDate(entry.month, entry.year)
             : null;
+        const tmdbId = entry.suggestion.tmdbId;
 
-        await prisma.drama.upsert({
-          where: { tmdbId: entry.suggestion.tmdbId },
-          update: {
-            removedAt: null,
-            status: WatchStatus.COMPLETED,
-            lastWatched,
-          },
-          create: {
-            tmdbId: enriched.tmdbId,
-            title: enriched.title,
-            originalTitle: enriched.originalTitle,
-            country: enriched.country,
-            overview: enriched.overview,
-            posterPath: enriched.posterPath,
-            backdropPath: enriched.backdropPath,
-            releaseYear: enriched.releaseYear,
-            genres: enriched.genres,
-            cast: enriched.cast,
-            watchProviders: serializeWatchProviders(enriched.watchProviders, (await getStreamingPreferences()).region),
-            watchProvidersSyncedAt: new Date(),
-            status: WatchStatus.COMPLETED,
-            lastWatched,
-          },
+        const known = await prisma.drama.findUnique({ where: { tmdbId }, select: { removedAt: true } });
+        if (known && !known.removedAt) { skippedIds.push(entry.id); continue; }
+        calledTmdb = !known;
+        const enriched = known ? null : await getDramaDetailsByTmdbId(entry.suggestion, { strict: true });
+
+        const outcome = await prisma.$transaction(async (tx) => {
+          const current = await tx.drama.findUnique({ where: { tmdbId } });
+          if (current && !current.removedAt) return "skipped" as const;
+          const sortOrder = await nextSortOrder(tx);
+          if (current) {
+            await tx.drama.update({
+              where: { id: current.id },
+              data: { removedAt: null, status: WatchStatus.COMPLETED, sortOrder, ...(lastWatched && { lastWatched }) },
+            });
+          } else {
+            if (!enriched) throw new Error("Title disappeared during backfill");
+            await tx.drama.create({ data: { ...newDramaData(enriched, region), status: WatchStatus.COMPLETED, lastWatched, sortOrder } });
+          }
+          return "saved" as const;
         });
-        successfulIds.push(entry.id);
+        (outcome === "skipped" ? skippedIds : successfulIds).push(entry.id);
       } catch (err) {
         console.warn(
           `Backfill commit failed for "${entry.suggestion?.title ?? entry.id}":`,
@@ -324,11 +337,15 @@ export async function bulkCommitBackfill(
         );
         failedIds.push(entry.id);
       }
-      await sleep(200);
+      // Pace TMDB requests.
+      if (calledTmdb) await sleep(200);
     }
 
-    revalidatePath("/");
-    return { committed: successfulIds.length, failed: failedIds.length, successfulIds, failedIds };
+    if (successfulIds.length) revalidatePath("/", "layout");
+    return {
+      committed: successfulIds.length, failed: failedIds.length, skipped: skippedIds.length,
+      successfulIds, failedIds, skippedIds,
+    };
   });
 }
 

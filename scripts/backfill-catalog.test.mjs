@@ -32,10 +32,18 @@ test('Backfill reports entry IDs independently, continues after failure, and ret
     'next/headers': { cookies: async () => ({ get: () => undefined }) },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
     'next/cache': { revalidatePath() {} },
-    '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { async upsert({ where }) {
-      if (where.tmdbId === 2 && fail) throw new Error('Write failed');
-      writes.push(where.tmdbId);
-    } } } },
+    '@/lib/queue': {}, '@/lib/prisma': { prisma: (() => {
+      const drama = {
+        findUnique: async () => null,
+        aggregate: async () => ({ _max: { sortOrder: null } }),
+        async create({ data }) {
+          if (data.tmdbId === 2 && fail) throw new Error('Write failed');
+          writes.push(data.tmdbId);
+          return { id: `id-${data.tmdbId}` };
+        },
+      };
+      return { drama, $transaction: callback => callback({ drama }) };
+    })() },
     '@/lib/tmdb': { getDramaDetailsByTmdbId: async suggestion => ({ ...suggestion, watchProviders: [] }) },
     '@/lib/date': { monthYearToDate: () => new Date('2020-01-01') },
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },

@@ -237,3 +237,31 @@ test('Adding a new title as Watched stores today as a date-only completion date'
   assert.equal(saved.liked, 1);
   db.close();
 });
+
+test('Backfill skips titles already in the library and restores removed ones without losing dates', async () => {
+  const { actions, db } = setup();
+  await actions.importLibrary(backup([
+    { ...row('active', 1), liked: false },
+    { ...row('undated', 2), lastWatched: null, status: 'WATCHING' },
+    { ...row('removed', 3), removedAt: '2026-06-01T00:00:00.000Z', status: 'DROPPED' },
+    { ...row('removed-dated', 4), removedAt: '2026-06-01T00:00:00.000Z', sortOrder: 2 },
+  ]), 'skip');
+  const before = ['active', 'undated'].map(id => db.prepare(tracking).get(id));
+  const entry = (id, tmdbId, month = null, year = null) => ({ id, suggestion: show(tmdbId), month, year });
+  const result = await actions.bulkCommitBackfill([
+    entry('e1', 1, 5, 2024), entry('e2', 2), entry('e3', 3), entry('e4', 4, 3, 2025), entry('e5', 5, 7, 2023),
+  ]);
+  assert.deepEqual(normalize(result), {
+    committed: 3, failed: 0, skipped: 2,
+    successfulIds: ['e3', 'e4', 'e5'], failedIds: [], skippedIds: ['e1', 'e2'],
+  });
+  assert.deepEqual(['active', 'undated'].map(id => db.prepare(tracking).get(id)), before, 'active titles are untouched');
+  const removed = db.prepare(tracking).get('removed');
+  assert.equal(removed.status, 'COMPLETED');
+  assert.equal(removed.removedAt, null);
+  assert.equal(removed.lastWatched, '2026-01-01T00:00:00.000Z', 'no date entered keeps the old date');
+  assert.equal(removed.sortOrder, 3, 'restored at the end of the queue');
+  assert.equal(db.prepare(tracking).get('removed-dated').lastWatched, '2025-03-01T00:00:00.000Z');
+  assert.equal(db.prepare('SELECT lastWatched FROM Drama WHERE tmdbId = 5').get().lastWatched, '2023-07-01T00:00:00.000Z');
+  db.close();
+});

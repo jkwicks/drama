@@ -12,7 +12,7 @@ import {
 import { bulkCommitBackfill } from "@/app/actions"
 import { errorMessage, unwrap } from "@/lib/action-result"
 import { COUNTRY_LABELS } from "@/lib/labels"
-import type { DramaSuggestion } from "@/lib/tmdb"
+import type { SearchResult } from "@/app/api/tmdb/search/route"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 
 import { Button } from "@/components/ui/button"
@@ -31,10 +31,12 @@ import { MonthYearSelect } from "@/components/month-year-select"
 const DEBOUNCE_MS = 350
 const PASTE_BATCH_SIZE = 4
 
-async function searchTmdb(query: string, signal?: AbortSignal): Promise<DramaSuggestion[]> {
+const ALREADY_IN_LIBRARY = "Already in library: edit its date from the card"
+
+async function searchTmdb(query: string, signal?: AbortSignal): Promise<SearchResult[]> {
   const res = await fetch(`/api/tmdb/search?q=${encodeURIComponent(query)}`, { signal })
   if (!res.ok) throw new Error("TMDB search failed")
-  const data: { results: DramaSuggestion[] } = await res.json()
+  const data: { results: SearchResult[] } = await res.json()
   return data.results
 }
 
@@ -43,7 +45,7 @@ function CandidateRow({
   selected,
   onSelect,
 }: {
-  item: DramaSuggestion
+  item: SearchResult
   selected: boolean
   onSelect: () => void
 }) {
@@ -76,14 +78,18 @@ function CandidateRow({
         </p>
       </div>
 
-      <Button
-        size="sm"
-        variant={selected ? "default" : "outline"}
-        onClick={onSelect}
-        className="shrink-0"
-      >
-        {selected ? "Selected" : "Select"}
-      </Button>
+      {item.library ? (
+        <span className="max-w-32 shrink-0 text-right text-xs text-muted-foreground">{ALREADY_IN_LIBRARY}</span>
+      ) : (
+        <Button
+          size="sm"
+          variant={selected ? "default" : "outline"}
+          onClick={onSelect}
+          className="shrink-0"
+        >
+          {selected ? "Selected" : "Select"}
+        </Button>
+      )}
     </li>
   )
 }
@@ -92,8 +98,10 @@ function SearchTab() {
   const [searchError, setSearchError] = React.useState(false)
   const [attempt, setAttempt] = React.useState(0)
   const [query, setQuery] = React.useState("")
-  const [results, setResults] = React.useState<DramaSuggestion[]>([])
+  const [results, setResults] = React.useState<SearchResult[]>([])
   const [loading, setLoading] = React.useState(false)
+  // Titles found already in the library when confirming; nothing was changed.
+  const [skippedIds, setSkippedIds] = React.useState<Set<number>>(new Set())
   const [activeId, setActiveId] = React.useState<number | null>(null)
   const [month, setMonth] = React.useState<number | null>(null)
   const [year, setYear] = React.useState<number | null>(null)
@@ -118,12 +126,17 @@ function SearchTab() {
     return () => { active = false; controller.abort(); clearTimeout(timer) }
   }, [query, attempt])
 
-  async function handleConfirm(item: DramaSuggestion) {
+  async function handleConfirm(item: SearchResult) {
     setPendingId(item.tmdbId)
     setError(null)
     try {
       const id = String(item.tmdbId)
       const result = unwrap(await bulkCommitBackfill([{ id, suggestion: item, month, year }]))
+      if (result.skippedIds.includes(id)) {
+        setSkippedIds((prev) => new Set(prev).add(item.tmdbId))
+        setActiveId(null)
+        return
+      }
       if (!result.successfulIds.includes(id)) {
         setError("Couldn’t add this title. Your date is saved; try Confirm again.")
         return
@@ -168,6 +181,7 @@ function SearchTab() {
         <ul className="flex flex-col gap-2 py-2">
           {results.map((item) => {
             const isAdded = addedIds.has(item.tmdbId)
+            const inLibrary = !isAdded && (Boolean(item.library) || skippedIds.has(item.tmdbId))
             const isPending = pendingId === item.tmdbId
             const isActive = activeId === item.tmdbId
 
@@ -203,7 +217,9 @@ function SearchTab() {
                     </p>
                   </div>
 
-                  {isAdded ? (
+                  {inLibrary ? (
+                    <span className="max-w-36 shrink-0 text-right text-xs text-muted-foreground">{ALREADY_IN_LIBRARY}</span>
+                  ) : isAdded ? (
                     <span className="flex shrink-0 items-center gap-1 pr-1 text-xs font-medium text-emerald-400">
                       <CheckIcon className="size-3.5" />
                       Added
@@ -221,7 +237,7 @@ function SearchTab() {
                   )}
                 </div>
 
-                {isActive && !isAdded && (
+                {isActive && !isAdded && !inLibrary && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-white/5 pt-2">
                     <MonthYearSelect month={month} year={year} onChange={(m, y) => { setMonth(m); setYear(y) }} />
                     <Button
@@ -253,12 +269,14 @@ interface PasteGroup {
   id: string
   rawTitle: string
   status: "loading" | "done" | "error"
-  candidates: DramaSuggestion[]
+  candidates: SearchResult[]
   selectedTmdbId: number | null
   month: number | null
   year: number | null
   committed: boolean
   failed?: boolean
+  /** The chosen title was already in the library; nothing was changed. */
+  skipped?: boolean
 }
 
 function PasteListTab() {
@@ -340,14 +358,18 @@ function PasteListTab() {
       ))
       const successfulIds = new Set(result.successfulIds)
       const failedIds = new Set(result.failedIds)
+      const skippedIds = new Set(result.skippedIds)
       setGroups((prev) =>
         prev.map((g) =>
           successfulIds.has(g.id) ? { ...g, committed: true, failed: false }
+            : skippedIds.has(g.id) ? { ...g, committed: true, skipped: true, failed: false }
             : failedIds.has(g.id) ? { ...g, failed: true } : g
         )
       )
       setSummary(
-        `Added ${result.committed} of ${entries.length}${result.failed ? ` (${result.failed} failed)` : ""}.`
+        `Added ${result.committed} of ${entries.length}` +
+          (result.skipped ? `; ${result.skipped} already in your library (edit dates from their cards)` : "") +
+          (result.failed ? `; ${result.failed} failed` : "") + "."
       )
     } catch (error) {
       setSummary(`${errorMessage(error)} Your selections and dates are saved; retry the selected entries.`)
@@ -384,11 +406,12 @@ function PasteListTab() {
               <div key={group.id} className="flex flex-col gap-1.5">
                 <p className="text-xs font-medium text-muted-foreground">
                   &ldquo;{group.rawTitle}&rdquo;
-                  {group.committed && (
+                  {group.committed && !group.skipped && (
                     <span className="ml-2 inline-flex items-center gap-1 text-emerald-400">
                       <CheckIcon className="size-3" /> Added
                     </span>
                   )}
+                  {group.skipped && <span className="ml-2">{ALREADY_IN_LIBRARY}</span>}
                 </p>
 
                 {group.status === "error" && <div role="alert" className="text-sm text-destructive">Couldn’t search TMDB. <Button size="sm" variant="outline" onClick={() => retrySearch(group)}>Retry search</Button></div>}
