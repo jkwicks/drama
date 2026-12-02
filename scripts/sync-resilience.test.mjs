@@ -258,3 +258,93 @@ test('Prime Video: the Australian ID (119) and its ad tier match a Prime subscri
   assert.equal(grouped.length, 1);
   assert.deepEqual(Array.from(grouped[0].providerIds).sort(), [119, 2100]);
 });
+
+const HOUR = 60 * 60 * 1000;
+const NOW = Date.parse('2026-12-02T12:00:00Z');
+const au = (credits = 1) => ({ watchProviders: '{"region":"AU","providers":[]}', creditCount: credits });
+function candidate(id, fields) {
+  return { id, tmdbId: Number(id.replace(/\D/g, '')) || 1, title: id, originalTitle: null, posterPath: null, releaseYear: null, country: 'KR',
+    status: 'COMPLETED', airingSyncedAt: null, watchProvidersSyncedAt: new Date(NOW - 24 * HOUR), ...au(), ...fields };
+}
+function backgroundWith(rows, sync = async () => {}) {
+  const synced = [];
+  const api = load('src/lib/background-refresh.ts', {
+    '@/lib/prisma': { prisma: { drama: { findMany: async () => rows.map(({ creditCount, ...row }) => ({ ...row, _count: { credits: creditCount } })) } } },
+    '@/lib/library-sync': { syncDramaFromTmdb: async (drama, region) => { synced.push([drama.id, region]); await sync(drama); } },
+    '@/lib/watch-providers': load('src/lib/watch-providers.ts', { '@/lib/services': services }),
+    '@/generated/prisma/enums': { WatchStatus: { WATCHING: 'WATCHING' } },
+  }, { console: { warn() {}, error() {}, info() {} } });
+  return { api, synced };
+}
+
+test('Background refresh picks stale Watching titles first, then region and cast catch-up, oldest first', () => {
+  const rows = [
+    candidate('w-fresh', { status: 'WATCHING', airingSyncedAt: new Date(NOW - 2 * HOUR) }),
+    candidate('w-stale', { status: 'WATCHING', airingSyncedAt: new Date(NOW - 13 * HOUR) }),
+    candidate('w-never', { status: 'WATCHING', airingSyncedAt: null }),
+    candidate('legacy-us', { watchProviders: '[{"id":8,"name":"Netflix"}]', watchProvidersSyncedAt: new Date(NOW - 90 * 24 * HOUR) }),
+    candidate('no-cast', { creditCount: 0, watchProvidersSyncedAt: new Date(NOW - 5 * 24 * HOUR) }),
+    candidate('no-providers', { watchProviders: null, watchProvidersSyncedAt: null }),
+    candidate('up-to-date', {}),
+  ];
+  const { api } = backgroundWith(rows);
+  const picked = api.pickRefreshTitles(rows, 'AU', NOW);
+  assert.deepEqual(picked.watching.map(d => d.id), ['w-never', 'w-stale']);
+  assert.deepEqual(picked.catchUp.map(d => d.id), ['no-providers', 'legacy-us', 'no-cast']);
+});
+
+test('Background refresh caps a run at 10 Watching and 20 catch-up titles', () => {
+  const rows = [
+    ...Array.from({ length: 15 }, (_, i) => candidate(`w${i}`, { status: 'WATCHING', airingSyncedAt: new Date(NOW - (20 + i) * HOUR) })),
+    ...Array.from({ length: 30 }, (_, i) => candidate(`c${i}`, { creditCount: 0 })),
+  ];
+  const { api } = backgroundWith(rows);
+  const picked = api.pickRefreshTitles(rows, 'AU', NOW);
+  assert.equal(picked.watching.length, 10);
+  assert.equal(picked.watching[0].id, 'w14'); // oldest first
+  assert.equal(picked.catchUp.length, 20);
+});
+
+test('Background refresh continues past a failed title and uses the given region', async () => {
+  const rows = [candidate('a', { creditCount: 0 }), candidate('b', { creditCount: 0 })];
+  const { api, synced } = backgroundWith(rows, async (drama) => { if (drama.id === 'a') throw new Error('TMDB down'); });
+  const result = await api.runBackgroundRefresh('AU', { now: NOW, sleep: async () => {} });
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), { watching: 0, catchUp: 2, updated: 1, failed: 1 });
+  assert.deepEqual(synced, [['a', 'AU'], ['b', 'AU']]);
+});
+
+test('Background refresh runs one at a time, at most every 10 minutes', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { api, synced } = backgroundWith([candidate('a', { creditCount: 0 })], () => gate);
+  const first = api.startBackgroundRefresh('AU', NOW);
+  assert.ok(first);
+  assert.equal(api.startBackgroundRefresh('AU', NOW + 11 * 60 * 1000), null); // still running
+  release();
+  await first;
+  assert.equal(api.startBackgroundRefresh('AU', NOW + 5 * 60 * 1000), null); // too soon
+  const second = api.startBackgroundRefresh('AU', NOW + 10 * 60 * 1000);
+  assert.ok(second);
+  await second;
+  assert.equal(synced.length, 2);
+});
+
+test('Background refresh never rejects, even if loading titles fails', async () => {
+  const api = load('src/lib/background-refresh.ts', {
+    '@/lib/prisma': { prisma: { drama: { findMany: async () => { throw new Error('Database locked'); } } } },
+    '@/lib/library-sync': {}, '@/lib/watch-providers': {}, '@/generated/prisma/enums': { WatchStatus: {} },
+  });
+  assert.equal(await api.startBackgroundRefresh('AU', NOW), null);
+});
+
+test('"Updated 3h ago" reflects the oldest Watching title', () => {
+  const date = load('src/lib/date.ts', {});
+  const now = new Date(NOW);
+  const watching = (hours) => ({ status: 'WATCHING', tmdbId: 1, airingSyncedAt: hours === null ? null : new Date(NOW - hours * HOUR) });
+  assert.equal(date.watchingUpdatedLabel([watching(1), watching(3), { status: 'COMPLETED', tmdbId: 2, airingSyncedAt: null }], now), 'Watching shows updated 3h ago');
+  assert.equal(date.watchingUpdatedLabel([watching(null)], now), 'Watching shows not updated yet');
+  assert.equal(date.watchingUpdatedLabel([{ status: 'COMPLETED', tmdbId: 1, airingSyncedAt: null }], now), null);
+  assert.equal(date.formatTimeAgo(new Date(NOW - 30 * 1000), now), 'just now');
+  assert.equal(date.formatTimeAgo(new Date(NOW - 25 * 60 * 1000), now), '25m ago');
+  assert.equal(date.formatTimeAgo(new Date(NOW - 50 * HOUR), now), '2d ago');
+});

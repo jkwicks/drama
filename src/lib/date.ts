@@ -37,3 +37,29 @@ export function formatEstimatedDate(isoDate: string | null): string | null {
   if (Number.isNaN(date.getTime())) return null;
   return formatDateOnly(date, { day: "numeric", month: "long", year: "numeric" });
 }
+
+/** A short relative time, e.g. "just now", "25m ago", "3h ago", "2d ago". */
+export function formatTimeAgo(date: Date, now: Date = new Date()): string {
+  const minutes = Math.floor((now.getTime() - date.getTime()) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+/**
+ * When the Library's Watching titles were last refreshed: the oldest airing
+ * update among them, since that is the guarantee the background refresh
+ * gives. "never" if one has never been refreshed; null with nothing Watching.
+ */
+export function watchingUpdatedLabel(
+  dramas: { status: string; tmdbId: number | null; airingSyncedAt: Date | null }[],
+  now: Date = new Date(),
+): string | null {
+  const watching = dramas.filter((d) => d.status === "WATCHING" && d.tmdbId !== null);
+  if (!watching.length) return null;
+  if (watching.some((d) => !d.airingSyncedAt)) return "Watching shows not updated yet";
+  const oldest = Math.min(...watching.map((d) => d.airingSyncedAt!.getTime()));
+  return `Watching shows updated ${formatTimeAgo(new Date(oldest), now)}`;
+}

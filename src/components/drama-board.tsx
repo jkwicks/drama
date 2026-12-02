@@ -29,6 +29,7 @@ import type { Drama } from "@/generated/prisma/client"
 
 import { reorderPlanToWatch } from "@/app/actions"
 import { COUNTRY_FILTERS, matchesCountryFilter, matchesTitleSearch } from "@/lib/titles"
+import { watchingUpdatedLabel } from "@/lib/date"
 import { unwrap } from "@/lib/action-result"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -147,6 +148,7 @@ export function DramaBoard({ dramas }: { dramas: Drama[] }) {
     ).sort((a, b) => sort === "queue" ? (a.status === "PLAN_TO_WATCH" ? 0 : 1) - (b.status === "PLAN_TO_WATCH" ? 0 : 1) || (a.status === "PLAN_TO_WATCH" && b.status === "PLAN_TO_WATCH" ? a.sortOrder - b.sortOrder : 0) || a.title.localeCompare(b.title) : sort === "rating" ? (b.rating ?? 0) - (a.rating ?? 0) || a.title.localeCompare(b.title) : sort === "recent" ? (b.lastWatched?.getTime() ?? 0) - (a.lastWatched?.getTime() ?? 0) || a.title.localeCompare(b.title) : a.title.localeCompare(b.title))
   }, [dramas, query, filter, country, sort])
 
+  const updatedLabel = watchingUpdatedLabel(dramas)
   const canReorder = !dramas.some(d => d.status !== "PLAN_TO_WATCH" && Object.values(parseSeasonStatuses(d.seasonStatuses, d.watchedSeasons)).includes("PLAN_TO_WATCH")) && filter === "PLAN_TO_WATCH" && country === "ALL" && sort === "queue" && query.trim() === ""
 
   return (
@@ -171,7 +173,12 @@ export function DramaBoard({ dramas }: { dramas: Drama[] }) {
           </div>
         </div>
         <details className="rounded-lg border border-white/10 p-2">
-          <summary className="cursor-pointer py-2 text-sm">Library tools</summary>
+          <summary className="cursor-pointer py-2 text-sm">
+            Library tools
+            {updatedLabel && (
+              <span className="ml-2 text-xs text-muted-foreground" suppressHydrationWarning>· {updatedLabel}</span>
+            )}
+          </summary>
           <div className="flex flex-wrap gap-2 py-2">
             <SuggestNextDialog dramas={dramas} /><RecommendNextDialog /><RewatchDialog dramas={dramas} />
             <BackfillDialog /><RefreshLibraryDialog /><DiscoverDialog /><LibraryTools />
