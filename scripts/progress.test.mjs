@@ -39,6 +39,15 @@ test('rule 2: a season takes the status of its most recent viewing', () => {
   assert.deepEqual({ ...seasons }, { 1: 'WATCHING', 2: 'DROPPED' });
 });
 
+test('season badges only appear when they add something to the show status', () => {
+  const v = (id, seasonNumber, status) => ({ id, seasonNumber, status, createdAt: new Date(1_700_000_000_000 + id.charCodeAt(0)) });
+  assert.deepEqual(rules.seasonBadges([], 'PLAN_TO_WATCH'), []);
+  assert.deepEqual(rules.seasonBadges([v('a', 1, 'COMPLETED')], 'COMPLETED'), [], 'single season: the status says it all');
+  assert.deepEqual(rules.seasonBadges([v('a', 1, 'COMPLETED'), v('b', 2, 'WATCHING')], 'WATCHING'), [[1, 'COMPLETED'], [2, 'WATCHING']]);
+  assert.deepEqual(rules.seasonBadges([v('a', 1, 'DROPPED')], 'DROPPED'), []);
+  assert.deepEqual(rules.seasonBadges([v('a', 1, 'COMPLETED')], 'WATCHING'), [[1, 'COMPLETED']], 'shown while the card status is changing');
+});
+
 test('current season: lowest without a completion, else season 1', () => {
   const v = (seasonNumber, status) => ({ id: `${seasonNumber}${status}`, seasonNumber, status, createdAt: new Date() });
   assert.equal(rules.currentSeason([], []), 1);

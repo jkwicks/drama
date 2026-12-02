@@ -7,6 +7,8 @@ import { createTestDatabase, importSource, loadWithDependencies } from './suppor
 // Phase 3: these run against real, migrated SQLite databases through the
 // real Prisma client (see scripts/support/real-db.mjs).
 const actionResult = await importSource('src/lib/action-result.ts');
+// Several tests fail on purpose; runAction logs those failures with console.error.
+console.error = () => {};
 const progress = await importSource('src/lib/progress.ts');
 const backupViewings = await importSource('src/lib/backup-viewings.ts');
 const seasonHelpers = await importSource('src/lib/watched-seasons.ts');

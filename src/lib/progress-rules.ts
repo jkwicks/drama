@@ -50,6 +50,18 @@ export function seasonStatusesFromViewings(viewings: readonly ViewingSummary[]):
 }
 
 /**
+ * Season badges for a card, by season number. Empty when they would only
+ * repeat the show's status (one season, same status), which is every
+ * single-season title, so cards look as they did before Phase 3.
+ */
+export function seasonBadges(viewings: readonly ViewingSummary[], showStatus: ViewingStatus): [number, ViewingStatus][] {
+  const entries = Object.entries(seasonStatusesFromViewings(viewings))
+    .map(([n, status]) => [Number(n), status] as [number, ViewingStatus])
+    .sort((a, b) => a[0] - b[0]);
+  return entries.length > 1 || entries.some(([, status]) => status !== showStatus) ? entries : [];
+}
+
+/**
  * Rule 3: the show's status from its season statuses.
  * - No seasons: Plan to Watch.
  * - Any season Watching: Watching; else any Plan to Watch: Plan to Watch.

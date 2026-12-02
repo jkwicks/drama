@@ -4,6 +4,8 @@ import { test } from 'node:test';
 import { addDrama, createTestDatabase, importSource, loadWithDependencies, seasonsJson } from './support/real-db.mjs';
 
 const actionResult = await importSource('src/lib/action-result.ts');
+// Several tests fail on purpose; runAction logs those failures with console.error.
+console.error = () => {};
 const progress = await importSource('src/lib/progress.ts');
 const rules = await importSource('src/lib/progress-rules.ts');
 

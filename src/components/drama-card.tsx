@@ -13,7 +13,7 @@ import { WatchStatus } from "@/generated/prisma/enums"
 import { moveDramaToTopOfQueue, setDramaLiked, setDramaRating } from "@/app/actions"
 import { setShowStatus } from "@/app/actions/progress"
 import { unwrap, type ActionResult } from "@/lib/action-result"
-import { seasonStatusesFromViewings } from "@/lib/progress-rules"
+import { seasonBadges } from "@/lib/progress-rules"
 import { STATUS_LABELS } from "@/lib/labels"
 import { estimateCompletion } from "@/lib/airing-estimate"
 import { formatDateOnly } from "@/lib/date"
@@ -224,8 +224,7 @@ export function DramaCard({
         </div>
 
         <div className="flex flex-wrap gap-1">
-          {Object.entries(seasonStatusesFromViewings(optimistic.viewings))
-            .sort(([a], [b]) => Number(a) - Number(b))
+          {seasonBadges(optimistic.viewings, optimistic.status)
             .map(([number, status]) => <Badge key={number} variant="outline" className="text-xs">S{number} {status === "COMPLETED" ? "watched" : status === "PLAN_TO_WATCH" ? "planned" : status === "WATCHING" ? "watching" : "dropped"}</Badge>)}
         </div>
 
