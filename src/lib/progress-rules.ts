@@ -1,6 +1,6 @@
 /**
  * Pure watch-history rules (Phase 3), shared by the server, the browser and
- * scripts/migrate-history.ts. No runtime imports, so plain `node` can load it.
+ * the tests. No runtime imports, so plain `node` can load it.
  * The database side is in progress.ts.
  */
 

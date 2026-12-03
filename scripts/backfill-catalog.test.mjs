@@ -48,7 +48,7 @@ test('Backfill reports entry IDs independently, continues after failure, and ret
     '@/lib/library-sync': {}, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}), '@/lib/tmdb': { getDramaDetailsByTmdbId: async suggestion => ({ ...suggestion, watchProviders: [] }) },
     '@/lib/date': { monthYearToDate: () => new Date('2020-01-01') },
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
-    '@/lib/watched-seasons': {},
+    '@/lib/backup/v1': {},
     '@/generated/prisma/enums': { WatchStatus: { COMPLETED: 'COMPLETED' } },
     '@/lib/action-result': load('src/lib/action-result.ts', {}),
     // Watch history runs against real databases in progress*.test.mjs and library-recovery.test.mjs.

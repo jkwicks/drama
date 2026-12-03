@@ -12,7 +12,7 @@ const actionResult = await importSource('src/lib/action-result.ts');
 console.error = () => {};
 const progress = await importSource('src/lib/progress.ts');
 const backupViewings = await importSource('src/lib/backup-viewings.ts');
-const seasonHelpers = await importSource('src/lib/watched-seasons.ts');
+const backupV1 = await importSource('src/lib/backup/v1.ts');
 const date = await importSource('src/lib/date.ts');
 const tmdbSeasons = await importSource('src/lib/tmdb-seasons.ts');
 const statuses = { PLAN_TO_WATCH: 'PLAN_TO_WATCH', WATCHING: 'WATCHING', COMPLETED: 'COMPLETED', DROPPED: 'DROPPED' };
@@ -40,7 +40,7 @@ async function setup() {
     '@/lib/library-sync': {}, '@/lib/tmdb-seasons': tmdbSeasons,
     '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => { lookups.count++; return { ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }; } },
     '@/lib/date': date, '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
-    '@/lib/watched-seasons': seasonHelpers, '@/generated/prisma/enums': { WatchStatus: statuses },
+    '@/lib/backup/v1': backupV1, '@/generated/prisma/enums': { WatchStatus: statuses },
     '@/lib/action-result': actionResult, '@/lib/progress': progress, '@/lib/backup-viewings': backupViewings,
   };
   const raw = loadActions(loadWithDependencies, dependencies, { console: { ...console, error() {}, warn() {} } });
@@ -116,8 +116,7 @@ test('Export/import roundtrip retains tracking, history and removed records; rem
   await source.actions.removeDrama('a');
   assert.ok(source.db.prepare('SELECT removedAt FROM Drama').get().removedAt);
   await destination.actions.importLibrary(await source.actions.exportLibrary(), 'replace');
-  const exported = omit(source.db.prepare('SELECT * FROM Drama').get(), 'watchedSeasons', 'seasonStatuses');
-  assert.deepEqual(destination.db.prepare('SELECT * FROM Drama').get(), { ...exported, watchedSeasons: null, seasonStatuses: null });
+  assert.deepEqual(destination.db.prepare('SELECT * FROM Drama').get(), source.db.prepare('SELECT * FROM Drama').get());
   assert.deepEqual(await history(destination.prisma, 'a'), await history(source.prisma, 'a'));
   await destination.actions.restoreDrama('a');
   assert.equal(destination.db.prepare('SELECT removedAt FROM Drama').get().removedAt, null);
@@ -161,7 +160,7 @@ test('Version 2 backups: export then import into an empty database gives the sam
   const exported = await source.actions.exportLibrary();
   assert.deepEqual(normalize(await destination.actions.importLibrary(exported, 'skip')), { imported: 2, skipped: 0 });
   const dump = async ({ prisma }) => (await prisma.drama.findMany({ orderBy: { id: 'asc' }, include: { viewings: { orderBy: { createdAt: 'asc' }, include: { episodes: { orderBy: { episodeNumber: 'asc' } } } } } }))
-    .map(({ viewings, ...drama }) => ({ ...omit(drama, 'updatedAt', 'watchedSeasons', 'seasonStatuses'), viewings: viewings.map(({ episodes, ...v }) => ({
+    .map(({ viewings, ...drama }) => ({ ...omit(drama, 'updatedAt'), viewings: viewings.map(({ episodes, ...v }) => ({
       ...omit(v, 'id', 'dramaId', 'updatedAt'), episodes: episodes.map(({ episodeNumber, watchedAt }) => ({ episodeNumber, watchedAt })),
     })) }));
   assert.deepEqual(await dump(destination), await dump(source));
@@ -192,7 +191,7 @@ test('Version 2 backup viewings are validated, reported by row and viewing, with
 
 test('Season status migration preserves existing completed seasons and show tracking', () => {
   const db = new Database(':memory:');
-  for (const name of readdirSync('prisma/migrations').filter(name => !name.endsWith('.toml') && name !== '20261006000000_add_season_statuses').sort()) db.exec(readFileSync(`prisma/migrations/${name}/migration.sql`, 'utf8'));
+  for (const name of readdirSync('prisma/migrations').filter(name => !name.endsWith('.toml') && name < '20261006000000_add_season_statuses').sort()) db.exec(readFileSync(`prisma/migrations/${name}/migration.sql`, 'utf8'));
   db.prepare('INSERT INTO Drama (id, title, country, status, watchedSeasons, updatedAt) VALUES (?, ?, ?, ?, ?, ?)').run('legacy', 'Legacy', 'KR', 'COMPLETED', '1,3', new Date().toISOString());
   const before = db.prepare('SELECT * FROM Drama').get();
   db.exec(readFileSync('prisma/migrations/20261006000000_add_season_statuses/migration.sql', 'utf8'));

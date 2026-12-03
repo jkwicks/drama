@@ -22,7 +22,6 @@ const preferences = { region: 'US', providerIds: [8] };
 const streaming = { getStreamingPreferences: async () => ({ ...preferences }) };
 const status = { PLAN_TO_WATCH: 'PLAN_TO_WATCH', COMPLETED: 'COMPLETED', WATCHING: 'WATCHING', DROPPED: 'DROPPED' };
 const suggestion = { tmdbId: 1, title: 'Show', originalTitle: null, posterPath: null, releaseYear: null, country: 'KR' };
-const seasons = load('src/lib/watched-seasons.ts', {});
 const services = load('src/lib/services.ts', {});
 const actionResult = load('src/lib/action-result.ts', {});
 const date = load('src/lib/date.ts', {});
@@ -34,7 +33,7 @@ function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) 
     '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama } },
     '@/lib/library-sync': {}, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}), '@/lib/tmdb': { getDramaDetailsByTmdbId: enrichment }, '@/lib/date': date,
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
-    '@/lib/watched-seasons': seasons, '@/generated/prisma/enums': { WatchStatus: status },
+    '@/lib/backup/v1': {}, '@/generated/prisma/enums': { WatchStatus: status },
     '@/lib/action-result': actionResult,
     // Watch history runs against real databases in progress*.test.mjs and library-recovery.test.mjs.
     '@/lib/progress': { setShowStatus: async () => ({ lastWatched: null }), setCompletionDate: async () => ({}) }, '@/lib/backup-viewings': {},

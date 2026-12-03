@@ -4,7 +4,7 @@
  * a transaction client and must run inside the transaction that writes the
  * viewing, so `recomputeDrama` sees the write.
  *
- * Imports are relative with `.ts` extensions so scripts/migrate-history.ts can
+ * Imports are relative with `.ts` extensions so tests (and backup/v1.ts) can
  * load this file with plain `node`.
  *
  * Dates: `startedAt` and `finishedAt` are date-only values (the Mac's calendar
@@ -15,7 +15,6 @@ import type { Prisma } from "../generated/prisma/client.ts";
 import { ActionError } from "./action-result.ts";
 import { localDateString, monthYearToDate, todayDateOnly } from "./date.ts";
 import { parseTmdbSeasons, type TmdbSeasonEntry } from "./tmdb-seasons.ts";
-import { parseSeasonStatuses } from "./watched-seasons.ts";
 import {
   byNewest, currentSeason, deriveShowStatus, isOpenStatus, latestCompletion, nextEpisodeNumber,
   seasonStatesFromViewings, seasonStatusesFromViewings, trackerFor,
@@ -82,7 +81,8 @@ async function activeDrama(tx: Tx, dramaId: string, allowRemoved = false) {
   return drama;
 }
 
-async function viewingsOf(tx: Tx, dramaId: string) {
+/** A drama's viewings (also used by backup/v1.ts). */
+export async function viewingsOf(tx: Tx, dramaId: string) {
   return tx.viewing.findMany({ where: { dramaId } });
 }
 
@@ -410,7 +410,7 @@ function airedSeasonNumbers(seasons: TmdbSeasonEntry[], today = localDateString(
  * without recalculating. Nothing happens when the show already has that status.
  * Afterwards the derived status always equals `target`.
  */
-async function applyShowStatusRaw(tx: Tx, dramaId: string, target: ViewingStatus, options: ShowStatusOptions = {}, allowRemoved = false) {
+export async function applyShowStatusRaw(tx: Tx, dramaId: string, target: ViewingStatus, options: ShowStatusOptions = {}, allowRemoved = false) {
   const drama = await activeDrama(tx, dramaId, allowRemoved);
   const tmdbSeasons = parseTmdbSeasons(drama.tmdbSeasons);
   const viewings = await viewingsOf(tx, dramaId);
@@ -489,65 +489,6 @@ export function finishChoiceOptions(choice: unknown, now = new Date()): ShowStat
 
 export async function setShowStatus(tx: Tx, dramaId: string, target: ViewingStatus, options?: ShowStatusOptions): Promise<ShowState> {
   await applyShowStatusRaw(tx, dramaId, target, options);
-  return recomputeDrama(tx, dramaId);
-}
-
-// ─── Converting old season data (migration and v1 backups) ─────────────────
-
-export interface LegacyProgress {
-  id: string;
-  status: ViewingStatus;
-  lastWatched: Date | null;
-  watchedSeasons: string | null;
-  seasonStatuses: string | null;
-}
-
-/**
- * Creates viewings for a drama from the pre-Phase 3 columns, then recalculates.
- * The drama must have no viewings yet; removed titles are converted too. Used
- * by scripts/migrate-history.ts and by v1 backup import, so both give the same result.
- *
- * - Each season entry becomes one viewing with that status (dates approximate).
- * - No entries: one season-1 viewing with the show's status, or none for Plan to Watch.
- * - If the entries derive a different status than the stored one (the card
- *   dropdown was used after the season dropdowns), `setShowStatus` logic is
- *   applied on top so the status is kept.
- * - `lastWatched` goes on the highest Completed season, or failing that the
- *   highest Dropped one. A Watching or planned show with a date but no
- *   Completed season gets an earlier Completed viewing, so the date is kept and
- *   the open one is a rewatch.
- */
-export async function convertLegacyProgress(tx: Tx, legacy: LegacyProgress): Promise<ShowState> {
-  const { id: dramaId, status, lastWatched } = legacy;
-  if (await tx.viewing.count({ where: { dramaId } })) throw new Error(`Drama ${dramaId} already has viewings`);
-  const map = parseSeasonStatuses(legacy.seasonStatuses, legacy.watchedSeasons);
-  const entries = Object.entries(map).map(([n, s]) => [Number(n), s as ViewingStatus] as const).sort((a, b) => a[0] - b[0]);
-  if (!entries.length && status !== "PLAN_TO_WATCH") entries.push([1, status]);
-
-  const hasCompletedEntry = entries.some(([, s]) => s === "COMPLETED");
-  const rewatchSeason = lastWatched && isOpenStatus(status) && !hasCompletedEntry ? (entries[0]?.[0] ?? 1) : null;
-  if (rewatchSeason !== null) {
-    await createViewing(tx, { dramaId, seasonNumber: rewatchSeason, status: "COMPLETED", finishedAt: lastWatched, datesApproximate: true });
-    if (!entries.length) entries.push([rewatchSeason, status]);
-  }
-  for (const [seasonNumber, seasonStatus] of entries) {
-    await createViewing(tx, {
-      dramaId, seasonNumber, status: seasonStatus, datesApproximate: true, isRewatch: seasonNumber === rewatchSeason,
-    });
-  }
-  if (deriveShowStatus(seasonStatusesFromViewings(await viewingsOf(tx, dramaId))) !== status) {
-    await applyShowStatusRaw(tx, dramaId, status, { finishedAt: null, approximate: true }, true);
-  }
-
-  if (lastWatched && rewatchSeason === null) {
-    const viewings = await viewingsOf(tx, dramaId);
-    const pick = (s: ViewingStatus) => viewings.filter((v) => v.status === s)
-      .sort((a, b) => b.seasonNumber - a.seasonNumber || byNewest(a, b))[0];
-    const holder = pick("COMPLETED") ?? pick("DROPPED");
-    if (holder) await tx.viewing.update({ where: { id: holder.id }, data: { finishedAt: lastWatched } });
-  }
-  // Every viewing here was reconstructed, including any the status step added.
-  await tx.viewing.updateMany({ where: { dramaId }, data: { datesApproximate: true } });
   return recomputeDrama(tx, dramaId);
 }
 

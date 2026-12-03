@@ -61,13 +61,6 @@ model Drama {
   watchProviders         String?
   watchProvidersSyncedAt DateTime?
 
-  // Season-level watch progress, set from the show details dialog. Comma
-  // separated TMDB season numbers, e.g. "1,2". Season numbers (not a count)
-  // so marking one out of order, or a show whose season 1 was pulled from
-  // TMDB, doesn't desync from what's actually been watched.
-  watchedSeasons String?
-  seasonStatuses String? // JSON map of season numbers to explicitly chosen watch statuses
-
   // TMDB season list, filled on add, refresh and replace match (Phase 2.4).
   // JSON [{ n, episodes, airDate, name }], season 0 excluded, episodes null
   // when unknown. See src/lib/tmdb-seasons.ts.

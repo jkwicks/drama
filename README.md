@@ -41,9 +41,8 @@ The app runs as a launchd service (`com.drama.server`). The service runs `next s
   1. backs up the library;
   2. runs `npm ci`;
   3. runs `prisma migrate deploy`;
-  4. converts the old season data into watch history (`npm run db:migrate-history`; only the first deploy of Phase 3 does anything, and it stops the deploy without writing if any title's status or date would change);
-  5. runs `npm run build`;
-  6. restarts the service and waits until it answers.
+  4. runs `npm run build`;
+  5. restarts the service and waits until it answers.
 
   Pages may error for about a minute while it installs and builds.
 - **Stop, start, restart, check:** there is no separate development server; this service is the only way the app runs.
@@ -82,7 +81,7 @@ The plist templates live in `scripts/launchd/`. `install.sh` fills in this folde
 
 ## Backup and recovery
 
-Settings › Advanced › Backup & recovery exports a versioned JSON file (version 2) including removed records, metadata and tracking data, with each title's viewings and episodes. Version 1 backups still import: their season choices are converted the same way as the Phase 3 migration. Export before importing. Import accepts backups up to 10 MB / 10,000 records, validates all records, and commits atomically. Skip duplicates preserves existing titles; Replace duplicates restores backup fields by library ID or TMDB ID. Contradictory identities or invalid data fail without partial writes. Streaming preferences are included as an optional `settings` field (older backups without it still import; Skip keeps the saved preferences). **Cast credits (`Person`, `DramaCredit`), cached actor pages (`PersonCache`) and MyDramaList/AsianWiki IDs are not in the backup:** they are rebuilt by refresh and by visiting the pages.
+Settings › Advanced › Backup & recovery exports a versioned JSON file (version 2) including removed records, metadata and tracking data, with each title's viewings and episodes. Version 1 backups still import: their season choices are converted the same way as the Phase 3 migration (`src/lib/backup/v1.ts`). Export before importing. Import accepts backups up to 10 MB / 10,000 records, validates all records, and commits atomically. Skip duplicates preserves existing titles; Replace duplicates restores backup fields by library ID or TMDB ID. Contradictory identities or invalid data fail without partial writes. Streaming preferences are included as an optional `settings` field (older backups without it still import; Skip keeps the saved preferences). **Cast credits (`Person`, `DramaCredit`), cached actor pages (`PersonCache`) and MyDramaList/AsianWiki IDs are not in the backup:** they are rebuilt by refresh and by visiting the pages.
 
 ### Database backups
 
@@ -98,8 +97,19 @@ To restore:
 1. Stop the service: `launchctl bootout gui/$(id -u)/com.drama.server`.
 2. Move the current `dev.db` aside; don't delete it.
 3. `sqlite3 <backup>.db ".backup '/absolute/path/to/dev.db'"`.
-4. Run `npx prisma migrate deploy`, then `npm run db:migrate-history` (converts a backup from before Phase 3; does nothing otherwise; needs a backup from today, which step 2's copy isn't, so run `npm run db:backup` first).
+4. Run `npx prisma migrate deploy`.
 5. Start the service: `scripts/launchd/install.sh server`.
+
+#### Restoring an old SQLite backup
+
+A SQLite backup taken before 3 Dec 2026 (before Phase 3 was deployed) still keeps watch progress in the old season columns, which Phase 6.1 dropped. Step 4 then stops with `CHECK constraint failed: run_phase_5_migrate_history_first` and changes nothing. To convert it:
+
+1. `npx prisma migrate resolve --rolled-back 20261203051221_drop_legacy_season_columns`.
+2. In a separate worktree of commit `2375941` (the last one with the conversion script): `git worktree add /tmp/drama-phase5 2375941`, then `cd /tmp/drama-phase5 && npm ci`.
+3. There, with `DATABASE_URL` pointing at the restored file: `npx prisma migrate deploy`, `npm run db:backup`, `npm run db:migrate-history`.
+4. Back in this checkout: `npx prisma migrate deploy`.
+
+A JSON export (version 1) needs none of this: import it from Settings.
 
 Before applying migrations to an existing library, back up the database. The recovery migration adds `removedAt` and removes the unused `TMDBConfig` table; API configuration now uses `TMDB_API_KEY` only. Drama rows are preserved. Do not use `prisma migrate reset` on your library.
 

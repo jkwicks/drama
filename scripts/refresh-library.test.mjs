@@ -96,7 +96,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false,
     '@/lib/library-sync': sync, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
     '@/lib/date': {},
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
-    '@/lib/watched-seasons': {},
+    '@/lib/backup/v1': {},
     '@/generated/prisma/enums': enums,
     '@/lib/action-result': load('src/lib/action-result.ts', {}),
     // Watch history runs against real databases in progress*.test.mjs and library-recovery.test.mjs.

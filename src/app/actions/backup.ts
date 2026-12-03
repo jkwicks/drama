@@ -5,17 +5,17 @@ import { revalidatePath } from "next/cache";
 import { validateStreamingPreferences, STREAMING_SETTING_KEY } from "@/lib/streaming-preferences";
 import { prisma } from "@/lib/prisma";
 import { validateTmdbSeasons } from "@/lib/tmdb-seasons";
-import { validateSeasonStatuses } from "@/lib/watched-seasons";
 import { WatchStatus } from "@/generated/prisma/enums";
 import * as progress from "@/lib/progress";
+import { convertLegacyProgress, legacySeasonFields, type LegacyProgress } from "@/lib/backup/v1";
 import { parseBackupViewings, viewingsForBackup, type BackupViewing } from "@/lib/backup-viewings";
 import type { Prisma } from "@/generated/prisma/client";
 import { ActionError, runAction } from "@/lib/action-result";
 
 export async function exportLibrary() {
   return runAction("exportLibrary", async () => {
-    // Version 2 (Phase 3): each drama carries its viewings and episodes. The
-    // old season columns are left out; `status` and `lastWatched` are derived
+    // Version 2 (Phase 3): each drama carries its viewings and episodes;
+    // `status` and `lastWatched` are derived
     // again on import. `settings` is optional (Phase 2.7). Cast credits are
     // TMDB data rebuilt by refresh, so they aren't included.
     const [rows, settings] = await Promise.all([
@@ -23,10 +23,7 @@ export async function exportLibrary() {
       // Only preferences: internal markers (e.g. "migration.history") stay out.
       prisma.setting.findMany({ where: { key: STREAMING_SETTING_KEY } }),
     ]);
-    const dramas = rows.map(({ watchedSeasons: _w, seasonStatuses: _s, viewings, ...drama }) => {
-      void _w; void _s;
-      return { ...drama, viewings: viewingsForBackup(viewings) };
-    });
+    const dramas = rows.map(({ viewings, ...drama }) => ({ ...drama, viewings: viewingsForBackup(viewings) }));
     return JSON.stringify({ version: 2, exportedAt: new Date().toISOString(), dramas, settings }, null, 2);
   });
 }
@@ -41,7 +38,7 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
     const version: 1 | 2 = backup.version;
     if (backup.dramas.length > 10000) throw new ActionError("The backup has more than 10,000 titles.");
     const settings = parseBackupSettings(backup.settings);
-    const strings = ["title", "originalTitle", "overview", "posterPath", "backdropPath", "genres", "cast", "tmdbShowStatus", "watchProviders", "watchedSeasons", "seasonStatuses", "tmdbSeasons", "altTitles", "originCountry"] as const;
+    const strings = ["title", "originalTitle", "overview", "posterPath", "backdropPath", "genres", "cast", "tmdbShowStatus", "watchProviders", "tmdbSeasons", "altTitles", "originCountry"] as const;
     const dates = ["lastWatched", "nextEpisodeAirDate", "lastEpisodeAirDate", "airingSyncedAt", "watchProvidersSyncedAt", "removedAt", "createdAt", "updatedAt"] as const;
     const numbers = ["tmdbId", "releaseYear", "rating", "sortOrder", "nextEpisodeNumber", "seasonEpisodeCount"] as const;
     const seenIds = new Set<string>(); const seenTmdb = new Set<number>();
@@ -65,11 +62,6 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
         if (row[key] != null && (typeof row[key] !== "string" || (row[key] as string).length > 100000)) fail(`invalid ${key}`);
         data[key] = row[key] ?? null;
       }
-      if (row.watchedSeasons != null && row.watchedSeasons !== "" &&
-          !/^[1-9]\d*(,[1-9]\d*)*$/.test(row.watchedSeasons as string)) fail("invalid season progress");
-      if (row.seasonStatuses != null) {
-        try { validateSeasonStatuses(parseField("seasonStatuses")); } catch (error) { if (error instanceof ActionError) throw error; fail("invalid season statuses"); }
-      }
       if (row.tmdbSeasons != null) {
         try { validateTmdbSeasons(parseField("tmdbSeasons")); } catch (error) { if (error instanceof ActionError) throw error; fail("invalid TMDB season list"); }
       }
@@ -87,10 +79,10 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
         data[key] = value ?? (key === "sortOrder" ? 0 : null);
       }
       if (row.rating != null && (row.rating as number) > 10) fail("invalid rating");
-      // Version 1 keeps progress in the old season columns, converted like the
-      // Phase 3 migration. They aren't written: nothing reads them any more.
-      const legacy = version === 1 ? { watchedSeasons: data.watchedSeasons as string | null, seasonStatuses: data.seasonStatuses as string | null } : null;
-      delete data.watchedSeasons; delete data.seasonStatuses;
+      // Version 1 keeps progress in two season fields, converted to viewings
+      // like the Phase 3 migration (src/lib/backup/v1.ts).
+      let legacy: Pick<LegacyProgress, "watchedSeasons" | "seasonStatuses"> | null = null;
+      if (version === 1) { try { legacy = legacySeasonFields(row); } catch (error) { fail((error as Error).message); } }
       let viewings: BackupViewing[] = [];
       if (version === 2) { try { viewings = parseBackupViewings(row.viewings); } catch (error) { fail((error as Error).message); } }
       for (const key of dates) {
@@ -102,7 +94,7 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
     });
     const result = await prisma.$transaction(async tx => {
       let imported = 0; let skipped = 0;
-      for (const { row, legacy, viewings } of rows as { row: Prisma.DramaCreateInput & { id: string }; legacy: { watchedSeasons: string | null; seasonStatuses: string | null } | null; viewings: BackupViewing[] }[]) {
+      for (const { row, legacy, viewings } of rows as { row: Prisma.DramaCreateInput & { id: string }; legacy: Pick<LegacyProgress, "watchedSeasons" | "seasonStatuses"> | null; viewings: BackupViewing[] }[]) {
         const existing = await tx.drama.findFirst({ where: { OR: [{ id: row.id }, ...(row.tmdbId ? [{ tmdbId: row.tmdbId }] : [])] } });
         if (existing && mode === "skip") { skipped++; continue; }
         let id = row.id;
@@ -114,7 +106,7 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
           await tx.viewing.deleteMany({ where: { dramaId: id } });
         } else await tx.drama.create({ data: row });
         if (legacy) {
-          await progress.convertLegacyProgress(tx, {
+          await convertLegacyProgress(tx, {
             id, status: row.status as WatchStatus, lastWatched: (row.lastWatched as Date | null) ?? null, ...legacy,
           });
         } else {
