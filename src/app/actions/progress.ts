@@ -47,14 +47,6 @@ export async function unmarkLatestEpisode(viewingId: string, expectedEpisode?: n
   });
 }
 
-/** "I'm already on episode `upTo`." */
-export async function setEpisodeProgress(viewingId: string, upTo: number): Promise<ActionResult<EpisodeResult>> {
-  return write("setEpisodeProgress", async (tx) => {
-    progress.validRecordId(viewingId, "viewing ID");
-    return progress.setEpisodeProgress(tx, viewingId, upTo);
-  });
-}
-
 /** "I've watched up to episode `watched`": fills in missing episodes, completing the season on its last one. */
 export async function setWatchedThrough(viewingId: string, watched: number): Promise<ActionResult<EpisodeResult>> {
   return write("setWatchedThrough", async (tx) => {

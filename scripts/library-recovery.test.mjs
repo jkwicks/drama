@@ -122,18 +122,6 @@ test('Export/import roundtrip retains tracking, history and removed records; rem
   assert.equal(destination.db.prepare('SELECT removedAt FROM Drama').get().removedAt, null);
   assert.equal(destination.db.prepare('SELECT rating FROM Drama').get().rating, 9);
 });
-test('Date correction edits the latest completion, accepts exact calendar dates and rejects overflow without writes', async () => {
-  const { actions, prisma } = await setup(); await actions.importLibrary(backup([row('a', 1)]), 'skip');
-  await actions.setCompletionDate('a', '2026-02-28');
-  assert.equal((await tracking(prisma, 'a')).lastWatched, '2026-02-28T00:00:00.000Z');
-  assert.deepEqual(await history(prisma, 'a'), ['S1 COMPLETED', 'S2 COMPLETED 2026-02-28']);
-  await assert.rejects(actions.setCompletionDate('a', '2026-02-30'));
-  assert.equal((await tracking(prisma, 'a')).lastWatched, '2026-02-28T00:00:00.000Z');
-  await actions.setCompletionDate('a', null);
-  assert.equal((await tracking(prisma, 'a')).lastWatched, null);
-  await actions.importLibrary(backup([{ ...row('p', 2), status: 'PLAN_TO_WATCH', lastWatched: null, watchedSeasons: null }]), 'skip');
-  await assert.rejects(actions.setCompletionDate('p', '2026-02-28'), /Only a completed show/);
-});
 test('TMDB correction retains user data and history, and rejects collisions atomically', async () => {
   const { actions, prisma } = await setup(); await actions.importLibrary(backup([row('a', 1), row('b', 2)]), 'skip');
   const before = await history(prisma, 'a');
@@ -167,7 +155,7 @@ test('Version 2 backups: export then import into an empty database gives the sam
   await source.actions.importLibrary(backup([row('a', 1), { ...row('b', 2), status: 'PLAN_TO_WATCH', lastWatched: null, watchedSeasons: null }]), 'skip');
   await source.prisma.$transaction(tx => progress.markEpisode(tx, 'b', 1, 1, new Date('2026-03-01T10:00:00Z')));
   await source.prisma.$transaction(tx => progress.markEpisode(tx, 'b', 1, 2, new Date('2026-03-02T10:00:00Z')));
-  await source.prisma.$transaction(async tx => progress.setEpisodeProgress(tx, (await tx.viewing.findFirstOrThrow({ where: { dramaId: 'b' } })).id, 5));
+  await source.prisma.$transaction(async tx => progress.setWatchedThrough(tx, (await tx.viewing.findFirstOrThrow({ where: { dramaId: 'b' } })).id, 4));
   await source.prisma.$transaction(tx => progress.startViewing(tx, 'a', 1));
   const exported = await source.actions.exportLibrary();
   assert.deepEqual(normalize(await destination.actions.importLibrary(exported, 'skip')), { imported: 2, skipped: 0 });

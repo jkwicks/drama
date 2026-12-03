@@ -98,7 +98,6 @@ test('A failed provider lookup affects one card, is not cached, and regions are 
       tmdb: { get: async () => ({ data: { results: [{ id: 1, name: 'Show', vote_average: 5 }] } }) },
       inferCountry: () => 'KR', getWatchProviders: async (_id, options) => {
         lookups.push(options.region);
-        assert.equal(options.strict, true);
         if (fail) throw new Error('Outage');
         return options.region === 'US' ? [{ id: 8, name: 'Netflix' }] : [];
       },

@@ -31,7 +31,7 @@ export async function syncDramaFromTmdb(drama: SyncableDrama, region: string): P
     posterPath: drama.posterPath,
     releaseYear: drama.releaseYear,
     country: drama.country,
-  }, { strict: true, region });
+  }, { region });
   if (!enriched.airing) throw new Error("Airing data missing from TMDB response");
 
   const syncedAt = new Date();

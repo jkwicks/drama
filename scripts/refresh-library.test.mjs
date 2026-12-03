@@ -149,12 +149,9 @@ test('A failed database update is counted and later records still refresh', asyn
   assert.deepEqual(JSON.parse(JSON.stringify(result)), { updated: 1, failed: 1, total: 2, failures: [{ id: "1", title: "Show 1" }] });
 });
 
-test('Adding a show retains the non-strict fallback behavior', async () => {
+test('A failed TMDB detail lookup throws instead of returning a bare record', async () => {
   const { tmdb } = await scenario('request');
-  const data = await tmdb.getDramaDetailsByTmdbId({ tmdbId: 1, title: 'Show 1', country: 'KR', originalTitle: null, posterPath: null, releaseYear: null });
-  assert.equal(data.title, 'Show 1');
-  assert.equal(data.overview, null);
-  assert.equal(data.watchProviders.length, 0);
+  await assert.rejects(() => tmdb.getDramaDetailsByTmdbId({ tmdbId: 1, title: 'Show 1', country: 'KR', originalTitle: null, posterPath: null, releaseYear: null }));
 });
 
 test('Refresh stores alternative titles and origin, and swaps a non-Latin title for the English name', async () => {

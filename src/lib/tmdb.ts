@@ -26,7 +26,7 @@ export const tmdb = axios.create({
 });
 
 export interface EnrichedDramaData {
-  tmdbId: number | null;
+  tmdbId: number;
   title: string;
   originalTitle: string | null;
   country: "KR" | "CN" | "OTHER";
@@ -37,18 +37,18 @@ export interface EnrichedDramaData {
   genres: string | null;
   cast: string | null;
   watchProviders: WatchProvider[];
-  /** Airing signal from the same response; null on the non-strict fallback. */
-  airing: AiringInfo | null;
-  /** Numbered seasons (for Drama.tmdbSeasons); null on the non-strict fallback. */
-  tmdbSeasons: TmdbSeasonEntry[] | null;
+  /** Airing signal from the same response. */
+  airing: AiringInfo;
+  /** Numbered seasons (for Drama.tmdbSeasons). */
+  tmdbSeasons: TmdbSeasonEntry[];
   /** Pipe-separated alternative titles (for Drama.altTitles). */
   altTitles: string | null;
   /** TMDB's first origin country, e.g. "TW" (for Drama.originCountry). */
   originCountry: string | null;
   /** TMDB's current English name; refresh uses it to replace a non-Latin title. */
   tmdbName: string | null;
-  /** Top cast with TMDB person IDs (for DramaCredit); null on the non-strict fallback. */
-  credits: CreditEntry[] | null;
+  /** Top cast with TMDB person IDs (for DramaCredit). */
+  credits: CreditEntry[];
 }
 
 export interface CreditEntry {
@@ -132,77 +132,44 @@ export function inferCountry(item: {
 }
 
 /**
- * Live-search TV shows on TMDB for the Quick Add autocomplete. Unlike
- * searchAndEnrichDrama, this returns several lightweight candidates instead
- * of enriching a single top match, and propagates service failures so callers can distinguish outages from no matches.
+ * Live-search TV shows on TMDB (Search, Backfill and Replace match). Returns
+ * several lightweight candidates and propagates service failures so callers
+ * can tell an outage from no matches.
  */
 export async function searchTvShows(query: string): Promise<DramaSuggestion[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
 
-  try {
-    const { data } = await tmdb.get<TmdbSearchResponse>("/search/tv", {
-      params: { query: trimmed },
-    });
+  const { data } = await tmdb.get<TmdbSearchResponse>("/search/tv", {
+    params: { query: trimmed },
+  });
 
-    return (data.results ?? []).slice(0, 8).map((item) => ({
-      tmdbId: item.id,
-      title: item.name,
-      originalTitle: item.original_name ?? null,
-      posterPath: item.poster_path,
-      releaseYear: item.first_air_date
-        ? Number(item.first_air_date.slice(0, 4))
-        : null,
-      country: inferCountry(item),
-    }));
-  } catch (err) {
-    throw err;
-  }
+  return (data.results ?? []).slice(0, 8).map((item) => ({
+    tmdbId: item.id,
+    title: item.name,
+    originalTitle: item.original_name ?? null,
+    posterPath: item.poster_path,
+    releaseYear: item.first_air_date
+      ? Number(item.first_air_date.slice(0, 4))
+      : null,
+    country: inferCountry(item),
+  }));
 }
 
 /**
  * Fetches everything a library record needs for a known TMDB id in one
  * request (details, cast, alternative titles and availability; see
  * fetchTvBundle), used when adding a title picked from search and by
- * refresh. Without `strict` it never throws: it falls back to a bare record
- * (still carrying the id/title/country from the suggestion) so a mid-add
- * TMDB hiccup doesn't block the add. Refresh callers use strict mode to
- * propagate failures instead of overwriting stored data with fallback values.
+ * refresh. Failures propagate, so a failed lookup never overwrites stored
+ * data or adds a title with missing details.
  */
 export async function getDramaDetailsByTmdbId(
   suggestion: DramaSuggestion,
-  options: { strict?: boolean; region?: string } = {},
+  options: { region?: string } = {},
 ): Promise<EnrichedDramaData> {
-  try {
-    const bundle = await fetchTvBundle(suggestion.tmdbId);
-    const region = options.region ?? (await getStreamingPreferences()).region;
-    return enrichFromBundle(bundle, suggestion, region);
-  } catch (err) {
-    if (options.strict) throw err;
-    console.warn(
-      `TMDB detail lookup failed for tmdb id ${suggestion.tmdbId}, storing bare record:`,
-      err instanceof Error ? err.message : err,
-    );
-    return {
-      tmdbId: suggestion.tmdbId,
-      title: suggestion.title,
-      originalTitle: suggestion.originalTitle,
-      country: suggestion.country,
-      overview: null,
-      posterPath: suggestion.posterPath,
-      backdropPath: null,
-      releaseYear: suggestion.releaseYear,
-      genres: null,
-      cast: null,
-      watchProviders: [],
-      airing: null,
-      tmdbSeasons: null,
-      altTitles: null,
-      originCountry: null,
-      tmdbName: null,
-      credits: null,
-    };
-  }
+  const bundle = await fetchTvBundle(suggestion.tmdbId);
+  const region = options.region ?? (await getStreamingPreferences()).region;
+  return enrichFromBundle(bundle, suggestion, region);
 }
 
 /** What TMDB's /tv/{id} returns with DETAILS_APPEND. */
@@ -416,86 +383,17 @@ function ownProviders(data: TmdbWatchProvidersResponse | undefined, watchRegion:
 }
 
 /**
- * Fetches where a show can be streamed (subscription/free/ad-supported —
- * not purchase/rental) for the selected region. Never throws, matching the rest of
- * this file: a lookup failure degrades to [] rather than blocking whatever
- * enrichment call it's part of. Strict mode propagates failures so refresh
- * callers can distinguish a failed lookup from confirmed empty availability.
+ * Where a show can be streamed (subscription, free or ad-supported, not
+ * purchase or rental) in the selected region. Failures propagate, so callers can tell a failed lookup from confirmed
+ * empty availability.
  */
 export async function getWatchProviders(
   tmdbId: number,
-  options: { strict?: boolean; region?: string } = {},
+  options: { region?: string } = {},
 ): Promise<WatchProvider[]> {
-  try {
-    const { data } = await tmdb.get<TmdbWatchProvidersResponse>(
-      `/tv/${tmdbId}/watch/providers`,
-    );
-    const watchRegion = options.region ?? (await getStreamingPreferences()).region;
-    return providersForRegion(data, watchRegion);
-  } catch (err) {
-    if (options.strict) throw err;
-    console.warn(
-      `TMDB watch-providers fetch failed for tv/${tmdbId}:`,
-      err instanceof Error ? err.message : err,
-    );
-    return [];
-  }
-}
-
-function bareDrama(title: string, country: "KR" | "CN"): EnrichedDramaData {
-  return {
-    tmdbId: null,
-    title,
-    originalTitle: null,
-    country,
-    overview: null,
-    posterPath: null,
-    backdropPath: null,
-    releaseYear: null,
-    genres: null,
-    cast: null,
-    watchProviders: [],
-    airing: null,
-    tmdbSeasons: null,
-    altTitles: null,
-    originCountry: null,
-    tmdbName: null,
-    credits: null,
-  };
-}
-
-/**
- * Looks up a single TV show on TMDB and enriches it with details + top cast.
- * Only ever uses the single top-ranked /search/tv result — never paginates
- * or falls back to bulk-listing endpoints (discover/popular/trending).
- * Never throws: any lookup failure (no match, network error, bad response)
- * degrades to a bare title/country record so seeding never aborts mid-run.
- */
-export async function searchAndEnrichDrama(
-  title: string,
-  country: "KR" | "CN" = "KR",
-): Promise<EnrichedDramaData> {
-  try {
-    const { data: search } = await tmdb.get<TmdbSearchResponse>("/search/tv", {
-      params: { query: title },
-    });
-
-    const topMatch = search.results?.[0];
-    if (!topMatch) {
-      return bareDrama(title, country);
-    }
-
-    const bundle = await fetchTvBundle(topMatch.id);
-    return enrichFromBundle(
-      bundle,
-      { tmdbId: topMatch.id, title, originalTitle: null, posterPath: topMatch.poster_path, releaseYear: null, country },
-      (await getStreamingPreferences()).region,
-    );
-  } catch (err) {
-    console.warn(
-      `TMDB enrichment failed for "${title}", storing bare record:`,
-      err instanceof Error ? err.message : err,
-    );
-    return bareDrama(title, country);
-  }
+  const { data } = await tmdb.get<TmdbWatchProvidersResponse>(
+    `/tv/${tmdbId}/watch/providers`,
+  );
+  const watchRegion = options.region ?? (await getStreamingPreferences()).region;
+  return providersForRegion(data, watchRegion);
 }

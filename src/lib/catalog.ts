@@ -77,7 +77,7 @@ const providerCache = new Map<string, { providers: WatchProvider[]; ts: number }
 async function getCachedWatchProviders(tmdbId: number, region: string): Promise<WatchProvider[]> {
   const cached = providerCache.get(`${region}:${tmdbId}`);
   if (cached && Date.now() - cached.ts < PROVIDER_CACHE_TTL_MS) return cached.providers;
-  const providers = await getWatchProviders(tmdbId, { strict: true, region });
+  const providers = await getWatchProviders(tmdbId, { region });
   providerCache.set(`${region}:${tmdbId}`, { providers, ts: Date.now() });
   return providers;
 }

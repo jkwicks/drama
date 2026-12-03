@@ -168,20 +168,6 @@ test('undo is refused when a newer viewing of the season is open', async () => {
   assert.equal((await viewings())[0].episodes.length, 1);
 });
 
-test('setEpisodeProgress fills in missing episodes without dates', async () => {
-  const { id, run, viewings } = await setup({ tmdbSeasons: seasonsJson([1, 16]) });
-  const { seasons } = await run(progress.planSeason, id, 1);
-  await run(progress.markEpisode, id, 1, 1);
-  const result = await run(progress.setEpisodeProgress, seasons[1].viewingId, 9);
-  assert.equal(result.viewing.nextEpisode, 9);
-  assert.equal(result.viewing.status, 'WATCHING');
-  const episodes = (await viewings())[0].episodes;
-  assert.deepEqual(episodes.map((e) => e.episodeNumber), [1, 2, 3, 4, 5, 6, 7, 8]);
-  assert.ok(episodes[0].watchedAt, 'the tapped episode keeps its time');
-  assert.ok(episodes.slice(1).every((e) => e.watchedAt === null));
-  await assert.rejects(run(progress.setEpisodeProgress, seasons[1].viewingId, 17), /has 16 episodes/);
-});
-
 // ─── Rule 7: rewatches ──────────────────────────────────────────────────────
 
 test('rule 7: a rewatch is a second viewing and the first stays unchanged', async () => {

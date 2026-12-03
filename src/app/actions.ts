@@ -42,7 +42,7 @@ function validSuggestion(value: DramaSuggestion) {
 /** Strict TMDB enrichment, reported to the user as a TMDB problem when it fails. */
 async function enrichFromTmdb(suggestion: DramaSuggestion) {
   try {
-    return await getDramaDetailsByTmdbId(suggestion, { strict: true });
+    return await getDramaDetailsByTmdbId(suggestion);
   } catch (error) {
     console.warn(`TMDB lookup failed for "${suggestion.title}":`, error instanceof Error ? error.message : error);
     throw new ActionError("Couldn’t load this title from TMDB. Please retry.");
@@ -276,7 +276,7 @@ export async function bulkCommitBackfill(
         const known = await prisma.drama.findUnique({ where: { tmdbId }, select: { removedAt: true } });
         if (known && !known.removedAt) { skippedIds.push(entry.id); continue; }
         calledTmdb = !known;
-        const enriched = known ? null : await getDramaDetailsByTmdbId(entry.suggestion, { strict: true });
+        const enriched = known ? null : await getDramaDetailsByTmdbId(entry.suggestion);
 
         const outcome = await prisma.$transaction(async (tx) => {
           const current = await tx.drama.findUnique({ where: { tmdbId } });
@@ -383,15 +383,6 @@ export async function restoreDrama(id: string) {
   return runAction("restoreDrama", async () => {
     validId(id);
     await prisma.drama.update({ where: { id }, data: { removedAt: null } });
-    revalidatePath("/", "layout");
-  });
-}
-export async function setCompletionDate(id: string, date: string | null) {
-  return runAction("setCompletionDate", async () => {
-    validId(id);
-    if (date !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date)) throw new ActionError("Invalid completion date");
-    // The latest Completed viewing's finish date (Phase 3).
-    await prisma.$transaction(tx => progress.setCompletionDate(tx, id, date ? new Date(`${date}T00:00:00.000Z`) : null));
     revalidatePath("/", "layout");
   });
 }

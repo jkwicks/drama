@@ -46,7 +46,7 @@ test('every action returns readable errors instead of throwing', async () => {
     [actions.markEpisode(id, 1, 1.5), 'Invalid episode number'],
     [actions.markEpisode('missing', 1, 1), 'This title is no longer in your library. Refresh the page.'],
     [actions.unmarkLatestEpisode('missing'), 'That viewing no longer exists. Refresh the page.'],
-    [actions.setEpisodeProgress('x'.repeat(201), 3), 'Invalid viewing ID'],
+    [actions.setWatchedThrough('x'.repeat(201), 3), 'Invalid viewing ID'],
     [actions.setShowStatus(id, 'ON_HOLD'), 'Invalid status'],
     [actions.unplanSeason(id, 1), 'Season 1 isn’t planned.'],
     [actions.editViewing('missing', { startedAt: '2026-02-30' }), 'Invalid start date'],

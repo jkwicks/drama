@@ -11,7 +11,7 @@ import {
 import { bulkCommitBackfill } from "@/app/actions"
 import { errorMessage, unwrap } from "@/lib/action-result"
 import { COUNTRY_LABELS } from "@/lib/labels"
-import type { SearchResult } from "@/app/api/tmdb/search/route"
+import { searchBackfillCandidates, type BackfillCandidate as SearchResult } from "@/app/actions/matches"
 import { TMDB_IMAGE_BASE_URL } from "@/lib/tmdb-image"
 
 import { Button } from "@/components/ui/button"
@@ -31,11 +31,14 @@ const PASTE_BATCH_SIZE = 4
 
 const ALREADY_IN_LIBRARY = "Already in library: edit its date from the card"
 
-async function searchTmdb(query: string, signal?: AbortSignal): Promise<SearchResult[]> {
-  const res = await fetch(`/api/tmdb/search?q=${encodeURIComponent(query)}`, { signal })
-  if (!res.ok) throw new Error("TMDB search failed")
-  const data: { results: SearchResult[] } = await res.json()
-  return data.results
+/** Searches TMDB for several titles in one request; a failed title rejects only its own promise. */
+function searchTmdbAll(queries: string[]): Promise<SearchResult[]>[] {
+  const all = searchBackfillCandidates(queries).then(unwrap)
+  return queries.map((_, i) => all.then(results => results[i] ?? Promise.reject(new Error("TMDB search failed"))))
+}
+
+function searchTmdb(query: string): Promise<SearchResult[]> {
+  return searchTmdbAll([query])[0]
 }
 
 function CandidateRow({
@@ -109,19 +112,18 @@ function SearchTab() {
 
   React.useEffect(() => {
     const trimmed = query.trim()
-    const controller = new AbortController()
     let active = true
     const timer = setTimeout(() => {
       setResults([])
       setSearchError(false)
       if (!trimmed) { setLoading(false); return }
       setLoading(true)
-      searchTmdb(trimmed, controller.signal)
+      searchTmdb(trimmed)
         .then(results => { if (active) setResults(results) })
         .catch(() => { if (active) setSearchError(true) })
         .finally(() => { if (active) setLoading(false) })
     }, trimmed ? DEBOUNCE_MS : 0)
-    return () => { active = false; controller.abort(); clearTimeout(timer) }
+    return () => { active = false; clearTimeout(timer) }
   }, [query, attempt])
 
   async function handleConfirm(item: SearchResult) {
@@ -306,9 +308,10 @@ function PasteListTab() {
 
     for (let i = 0; i < initial.length; i += PASTE_BATCH_SIZE) {
       const batch = initial.slice(i, i + PASTE_BATCH_SIZE)
+      const searches = searchTmdbAll(batch.map(group => group.rawTitle))
       const resolved = await Promise.all(
-        batch.map(async (group) => {
-          try { return { id: group.id, candidates: await searchTmdb(group.rawTitle), error: false } }
+        batch.map(async (group, j) => {
+          try { return { id: group.id, candidates: await searches[j], error: false } }
           catch { return { id: group.id, candidates: [], error: true } }
         })
       )

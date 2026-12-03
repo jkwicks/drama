@@ -111,7 +111,7 @@ npm run verify   # tests, lint, tsc, prisma validate, production build
 
 `verify` builds into `.next-verify` (via `NEXT_DIST_DIR`), so it never overwrites the `.next` build the running service uses. `npm run build -- --webpack` is also supported.
 
-Schema changes belong in `prisma/migrations`; run `prisma generate` after applying them. Optional `prisma/seed.ts` / `prisma/backfill.ts` scripts contain project-specific history data: review them before use. Prefer the confirmation-based Backfill UI for imports.
+Schema changes belong in `prisma/migrations`; run `prisma generate` after applying them. There is no seed script: add titles through the app, the Backfill dialog or a JSON backup.
 
 TMDB requests have a 10-second timeout per attempt. Network errors, timeouts, 5xx and 429 responses are retried up to 3 attempts with backoff (honouring `Retry-After`), and at most 8 requests run at once. A rejected API key (401) is logged once. To test failure handling, set `TMDB_FAULT_RATE` (0 to 1) to fail that share of per-title availability lookups, or add `TMDB_FAULT_PATH` (a regular expression such as `^/discover/tv`) to fail other requests, e.g. the home rails; leave both unset normally. A failed availability lookup affects only its own Browse card ("Availability unknown") or the title page's Where to watch section. Catalog/upcoming failures offer retries. Search filters and sorts can apply to the current upstream TMDB page; pagination remains available even when a filtered page is empty. Physical touch gestures still need device verification.
 
