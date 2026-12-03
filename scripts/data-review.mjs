@@ -122,6 +122,7 @@ export function dataReview({ file, now = Date.now(), backupDir = process.env.DRA
 
 const day = (date) => date ? date.toISOString().slice(0, 10) : '—';
 const ageDays = (date, now) => date ? Math.floor((now - date) / DAY) : null;
+const plural = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`;
 const size = (bytes) => bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.ceil(bytes / 1e3)} KB`;
 
 /** Plain-text report plus whether anything needs action. */
@@ -147,7 +148,7 @@ export function formatReport(report) {
     actions.push(`Check the backups folder (${b.error}). From Terminal, iCloud Drive can be listed; a background agent can't.`);
   } else {
     const age = (now - b.at.getTime()) / DAY;
-    lines.push(`- Newest of ${b.count}: ${b.name}, ${size(b.bytes)}, ${age < 1 ? `${Math.round(age * 24)} hours` : `${Math.floor(age)} days`} old`);
+    lines.push(`- Newest of ${b.count}: ${b.name}, ${size(b.bytes)}, ${age < 1 ? plural(Math.round(age * 24), 'hour') : plural(Math.floor(age), 'day')} old`);
     if (age > BACKUP_MAX_AGE_DAYS) actions.push(`The newest backup is ${Math.floor(age)} days old: check the com.drama.backup agent (.run/backup.log).`);
   }
   const reminders = [];
