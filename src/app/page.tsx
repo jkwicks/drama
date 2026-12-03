@@ -6,7 +6,8 @@ import { getStreamingPreferences } from "@/lib/streaming-preferences"
 import { startBackgroundRefresh } from "@/lib/background-refresh"
 import { getMyServices, yourServicesFor, type MyService } from "@/lib/my-services"
 import { getHomeLibrary, lastActivity, dueForRewatch, recentOnServicesParams, popularOnServiceParams, upcomingPremieres, type HomeDrama } from "@/lib/home"
-import { watchingProgress } from "@/lib/progress"
+import { episodeTrackers } from "@/lib/progress"
+import type { EpisodeTracker } from "@/lib/progress-rules"
 import { formatAirDay, formatEstimatedDate, todayDateOnly } from "@/lib/date"
 import { BackdropCard } from "@/components/media/backdrop-card"
 import { PosterCard } from "@/components/media/poster-card"
@@ -14,16 +15,16 @@ import { Rail, RailSkeleton } from "@/components/media/rail"
 import { HomeHero, type HomeHeroData } from "@/components/home/home-hero"
 import { DiscoverRail, PremieringSoonRail, BecauseYouLikedRail } from "@/components/home/tmdb-rails"
 import { WatchAgainButton } from "@/components/home/watch-again-button"
+import { EpisodeTracker as EpisodeTrackerControl } from "@/components/tracking/episode-tracker"
 
 const DAY = 24 * 60 * 60 * 1000
 
-function progressLabel(drama: HomeDrama): string {
-  const progress = watchingProgress(drama.viewings)
-  if (!progress) return "Watching"
-  if (!progress.watched) return `Season ${progress.seasonNumber}: not started`
-  return progress.total
-    ? `Season ${progress.seasonNumber}: ${progress.watched} of ${progress.total} episodes`
-    : `Season ${progress.seasonNumber}: ${progress.watched} episode${progress.watched === 1 ? "" : "s"} watched`
+function progressLabel(tracker: EpisodeTracker | undefined): string {
+  if (!tracker) return "Watching"
+  if (!tracker.lastEpisode) return `Season ${tracker.seasonNumber}: not started`
+  return tracker.episodeCount
+    ? `Season ${tracker.seasonNumber}: ${tracker.lastEpisode} of ${tracker.episodeCount} episodes`
+    : `Season ${tracker.seasonNumber}: ${tracker.lastEpisode} episode${tracker.lastEpisode === 1 ? "" : "s"} watched`
 }
 
 function nextEpisodeLabel(drama: HomeDrama): string | null {
@@ -32,12 +33,12 @@ function nextEpisodeLabel(drama: HomeDrama): string | null {
 }
 
 /** Your most recent in-progress show; else a planned show premiering soon; else the top of your queue. */
-async function HeroSlot({ watching, queue }: { watching: HomeDrama[]; queue: HomeDrama[] }) {
+async function HeroSlot({ watching, queue, trackers }: { watching: HomeDrama[]; queue: HomeDrama[]; trackers: Map<string, EpisodeTracker> }) {
   let hero: HomeHeroData | null = null
   const current = watching[0]
   if (current) {
     hero = { tmdbId: current.tmdbId, title: current.title, backdropPath: current.backdropPath, posterPath: current.posterPath,
-      reason: `Continue watching. ${progressLabel(current)}`, overview: current.overview, action: "Open" }
+      reason: `Continue watching. ${progressLabel(trackers.get(current.id))}`, overview: current.overview, action: "Open" }
   } else if (queue.length) {
     const queued = new Map(queue.filter(d => d.tmdbId).map(d => [d.tmdbId as number, d]))
     const premiere = await upcomingPremieres().then(items => items.find(i => queued.has(i.tmdbId)), () => undefined)
@@ -71,7 +72,10 @@ export default async function Home() {
   after(() => startBackgroundRefresh(preferences.region))
 
   const { region, providerIds } = preferences
-  const watching = library.filter(d => d.status === "WATCHING").sort((a, b) => lastActivity(b) - lastActivity(a))
+  const watchingTitles = library.filter(d => d.status === "WATCHING")
+  const trackers = await episodeTrackers(prisma, watchingTitles.map(d => d.id))
+  // Most recently watched first (Phase 5.1).
+  const watching = watchingTitles.sort((a, b) => lastActivity(b, trackers.get(b.id)) - lastActivity(a, trackers.get(a.id)))
   const queue = library.filter(d => d.status === "PLAN_TO_WATCH").sort((a, b) => a.sortOrder - b.sortOrder || a.title.localeCompare(b.title))
   const today = todayDateOnly().getTime()
   const newEpisodes = watching
@@ -85,16 +89,21 @@ export default async function Home() {
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-10 px-(--gutter) pt-0 pb-10 md:pt-6">
       <Suspense fallback={<div className="skeleton -mx-(--gutter) aspect-[4/5] max-h-[34rem] sm:aspect-[16/9] md:mx-0 md:aspect-[21/9] md:rounded-2xl" />}>
-        <HeroSlot watching={watching} queue={queue} />
+        <HeroSlot watching={watching} queue={queue} trackers={trackers} />
       </Suspense>
 
       {watching.length > 0 && (
         <Rail title="Continue watching" kind="backdrop" seeAllHref="/library?status=WATCHING">
-          {watching.map(d => (
-            <BackdropCard key={d.id} href={d.tmdbId ? `/title/${d.tmdbId}` : "/library?status=WATCHING"} title={d.title}
-              backdropPath={d.backdropPath} posterPath={d.posterPath} country={d.country}
-              meta={<>{progressLabel(d)}{nextEpisodeLabel(d) && <><br />{nextEpisodeLabel(d)}</>}</>} />
-          ))}
+          {watching.map(d => {
+            const tracker = trackers.get(d.id)
+            return (
+              <BackdropCard key={d.id} href={d.tmdbId ? `/title/${d.tmdbId}` : "/library?status=WATCHING"} title={d.title}
+                backdropPath={d.backdropPath} posterPath={d.posterPath} country={d.country}
+                meta={tracker ? nextEpisodeLabel(d) : <>{progressLabel(tracker)}{nextEpisodeLabel(d) && <><br />{nextEpisodeLabel(d)}</>}</>}>
+                {tracker && <EpisodeTrackerControl tracker={tracker} title={d.title} />}
+              </BackdropCard>
+            )
+          })}
         </Rail>
       )}
 

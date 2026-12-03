@@ -1,0 +1,94 @@
+// Phase 5 tracking: "+1 Ep" trackers, Undo, set progress, history, adding with a status.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { addDrama, createTestDatabase, importSource, seasonsJson } from './support/real-db.mjs';
+
+const progress = await importSource('src/lib/progress.ts');
+const rules = await importSource('src/lib/progress-rules.ts');
+
+async function setup(dramaData = {}) {
+  const { prisma } = await createTestDatabase();
+  const drama = await addDrama(prisma, dramaData);
+  const run = (fn, ...args) => prisma.$transaction((tx) => fn(tx, ...args));
+  const episodes = async () => (await prisma.episodeWatch.findMany({ orderBy: { episodeNumber: 'asc' } })).map((e) => e.episodeNumber);
+  return { prisma, id: drama.id, run, episodes };
+}
+const at = (ms) => new Date(1_700_000_000_000 + ms);
+const viewing = (id, seasonNumber, status, { episodes = [], episodeCount = 16, created = 0 } = {}) => ({
+  id, seasonNumber, status, createdAt: at(created), episodeCount,
+  episodes: episodes.map((n) => ({ episodeNumber: n, watchedAt: n ? at(1000 * n) : null })),
+});
+const SEASONS = [{ n: 1, episodes: 16, airDate: '2024-01-01' }, { n: 2, episodes: 12, airDate: '2026-01-01' }, { n: 3, episodes: null, airDate: '2027-06-01' }];
+const TODAY = '2026-12-03';
+
+// ─── Pure rules ─────────────────────────────────────────────────────────────
+
+test('trackerFor: the lowest Watching season, with its progress and the next aired season', () => {
+  const t = rules.trackerFor('d', [viewing('a', 1, 'COMPLETED'), viewing('b', 2, 'WATCHING', { episodes: [1, 2, 3], episodeCount: 12 })], SEASONS, TODAY);
+  assert.deepEqual(t, { dramaId: 'd', viewingId: 'b', seasonNumber: 2, lastEpisode: 3, episodeCount: 12, nextAiredSeason: null, lastWatchedAt: at(3000).getTime() });
+  const s1 = rules.trackerFor('d', [viewing('a', 1, 'WATCHING', { episodes: [1] })], SEASONS, TODAY);
+  assert.equal(s1.nextAiredSeason, 2, 'season 2 has aired; season 3 has not');
+  assert.equal(rules.trackerFor('d', [viewing('a', 1, 'PLAN_TO_WATCH')], SEASONS, TODAY), null, 'cards track Watching seasons only');
+});
+
+test('trackerFor: catch-up episodes count, but only dated ones order Continue watching', () => {
+  const t = rules.trackerFor('d', [viewing('a', 1, 'WATCHING', { episodes: [0, 0] })].map((v) => ({ ...v, episodes: [{ episodeNumber: 1, watchedAt: null }, { episodeNumber: 2, watchedAt: null }] })), SEASONS, TODAY);
+  assert.equal(t.lastEpisode, 2);
+  assert.equal(t.lastWatchedAt, null);
+});
+
+test('trackerFor with includeNext (title page): planned season, else the next aired season to watch', () => {
+  const next = (viewings) => rules.trackerFor('d', viewings, SEASONS, TODAY, true);
+  assert.equal(next([]).seasonNumber, 1, 'not started: season 1');
+  assert.equal(next([]).viewingId, null);
+  assert.equal(next([]).episodeCount, 16, 'episode count from TMDB');
+  assert.equal(next([viewing('a', 1, 'COMPLETED')]).seasonNumber, 2, 'season 2 has aired since');
+  assert.equal(next([viewing('a', 1, 'COMPLETED'), viewing('b', 2, 'PLAN_TO_WATCH', { episodes: [1, 2] })]).lastEpisode, 2, 'a paused season keeps its episodes');
+  assert.equal(next([viewing('a', 1, 'COMPLETED'), viewing('b', 2, 'COMPLETED')]), null, 'season 3 has not aired');
+  assert.equal(next([viewing('a', 1, 'COMPLETED'), viewing('b', 2, 'DROPPED')]), null, 'a dropped season is not suggested');
+  assert.equal(next([viewing('a', 1, 'WATCHING', { episodes: [1] }), viewing('b', 2, 'PLAN_TO_WATCH')]).seasonNumber, 1, 'Watching wins');
+});
+
+test('trackerLabel and nextAiredSeason', () => {
+  assert.equal(rules.trackerLabel({ seasonNumber: 2, lastEpisode: 7, episodeCount: 16 }), 'S2 · E7 / 16');
+  assert.equal(rules.trackerLabel({ seasonNumber: 2, lastEpisode: 7, episodeCount: null }), 'S2 · E7');
+  assert.equal(rules.trackerLabel({ seasonNumber: 1, lastEpisode: 0, episodeCount: 16 }), 'S1 · not started · 16 eps');
+  assert.equal(rules.nextAiredSeason(SEASONS, 1, TODAY), 2);
+  assert.equal(rules.nextAiredSeason(SEASONS, 2, TODAY), null);
+  assert.equal(rules.nextAiredSeason(SEASONS, 2, '2027-06-01'), 3, 'aired on the day');
+});
+
+// ─── Database ───────────────────────────────────────────────────────────────
+
+test('five quick +1 taps record exactly five episodes; Undo removes only the last', async () => {
+  const { id, run, episodes } = await setup({ tmdbSeasons: seasonsJson([1, 16]) });
+  // The card sends one mark at a time, each naming the episode it expects.
+  let result;
+  for (let n = 1; n <= 5; n++) result = await run(progress.markEpisode, id, 1, n);
+  assert.deepEqual(await episodes(), [1, 2, 3, 4, 5]);
+  await run(progress.unmarkLatestEpisode, result.viewing.viewingId, 5);
+  assert.deepEqual(await episodes(), [1, 2, 3, 4]);
+  await assert.rejects(run(progress.unmarkLatestEpisode, result.viewing.viewingId, 5), /Episode 5 was already undone/, 'a repeated Undo does nothing');
+  await run(progress.markEpisode, id, 1, 5);
+  await run(progress.markEpisode, id, 1, 6);
+  await assert.rejects(run(progress.unmarkLatestEpisode, result.viewing.viewingId, 5), /Episode 6 is now the latest/, 'a late Undo never removes a newer episode');
+  assert.deepEqual(await episodes(), [1, 2, 3, 4, 5, 6]);
+});
+
+test('episodeTrackers: Watching titles only, from the database', async () => {
+  const { prisma, id, run } = await setup({ tmdbSeasons: seasonsJson([1, 3], [2, 4]) });
+  const other = await addDrama(prisma, { title: 'Planned', tmdbSeasons: seasonsJson([1, 8]) });
+  await run(progress.planSeason, other.id, 1);
+  await run(progress.markEpisode, id, 1, 1);
+  await run(progress.markEpisode, id, 1, 2);
+  let trackers = await progress.episodeTrackers(prisma, [id, other.id], TODAY);
+  assert.deepEqual([...trackers.keys()], [id]);
+  assert.equal(trackers.get(id).lastEpisode, 2);
+  assert.equal(trackers.get(id).episodeCount, 3);
+  assert.equal(trackers.get(id).nextAiredSeason, 2);
+  assert.ok(trackers.get(id).lastWatchedAt);
+  await run(progress.markEpisode, id, 1, 3);
+  trackers = await progress.episodeTrackers(prisma, [id], TODAY);
+  assert.equal(trackers.size, 0, 'finishing the season leaves Continue watching');
+  assert.equal((await progress.episodeTrackers(prisma, [], TODAY)).size, 0);
+});

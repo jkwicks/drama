@@ -112,3 +112,80 @@ export interface WatchingProgress {
   watched: number;
   total: number | null;
 }
+
+// ─── Episode tracking on cards and the title page (Phase 5) ────────────────
+
+/** A season as `Drama.tmdbSeasons` lists it (structural, so this file keeps no imports). */
+export interface SeasonInfo {
+  n: number;
+  episodes: number | null;
+  airDate: string | null;
+}
+
+/** What the "+1 Ep" control needs. `viewingId` is null for a season not started yet (+1 starts it). */
+export interface EpisodeTracker {
+  dramaId: string;
+  viewingId: string | null;
+  seasonNumber: number;
+  /** Highest episode watched, 0 for none. */
+  lastEpisode: number;
+  episodeCount: number | null;
+  /** The next season after this one that has aired, for "Start Season 3". */
+  nextAiredSeason: number | null;
+  /** Latest `watchedAt` on this viewing (ms), for ordering Continue watching. */
+  lastWatchedAt: number | null;
+}
+
+/** A viewing with its episodes, as `trackerFor` reads it. */
+export interface TrackedViewing {
+  id: string;
+  seasonNumber: number;
+  status: ViewingStatus;
+  createdAt: Date;
+  episodeCount: number | null;
+  episodes: readonly { episodeNumber: number; watchedAt: Date | null }[];
+}
+
+/** The lowest aired season after `after`, or null. `today` is "YYYY-MM-DD". */
+export function nextAiredSeason(seasons: readonly SeasonInfo[], after: number, today: string): number | null {
+  return seasons.filter((s) => s.n > after && s.airDate !== null && s.airDate <= today).sort((a, b) => a.n - b.n)[0]?.n ?? null;
+}
+
+/**
+ * The season to track. Its lowest-numbered Watching season; with
+ * `includeNext` (the title page's hero), failing that its lowest planned
+ * season, and failing that the lowest aired season that has never been
+ * completed and whose latest viewing isn't Dropped. Null when there is none.
+ */
+export function trackerFor(dramaId: string, viewings: readonly TrackedViewing[], seasons: readonly SeasonInfo[], today: string, includeNext = false): EpisodeTracker | null {
+  const lowest = (status: ViewingStatus) => viewings.filter((v) => v.status === status).sort((a, b) => a.seasonNumber - b.seasonNumber)[0];
+  const tracker = (seasonNumber: number, viewing: TrackedViewing | null): EpisodeTracker => {
+    const episodes = viewing?.episodes ?? [];
+    const watchedAt = episodes.map((e) => e.watchedAt?.getTime() ?? 0).reduce((a, b) => Math.max(a, b), 0);
+    return {
+      dramaId, viewingId: viewing?.id ?? null, seasonNumber,
+      lastEpisode: nextEpisodeNumber(episodes.map((e) => e.episodeNumber)) - 1,
+      episodeCount: viewing?.episodeCount ?? seasons.find((s) => s.n === seasonNumber)?.episodes ?? null,
+      nextAiredSeason: nextAiredSeason(seasons, seasonNumber, today),
+      lastWatchedAt: watchedAt || null,
+    };
+  };
+  const watching = lowest("WATCHING");
+  if (watching) return tracker(watching.seasonNumber, watching);
+  if (!includeNext) return null;
+  const planned = lowest("PLAN_TO_WATCH");
+  if (planned) return tracker(planned.seasonNumber, planned);
+  const states = seasonStatesFromViewings(viewings);
+  const completed = new Set(viewings.filter((v) => v.status === "COMPLETED").map((v) => v.seasonNumber));
+  const next = seasons
+    .filter((s) => s.airDate !== null && s.airDate <= today && !completed.has(s.n) && states[s.n]?.status !== "DROPPED")
+    .sort((a, b) => a.n - b.n)[0];
+  return next ? tracker(next.n, null) : null;
+}
+
+/** "S2 · E7 / 16", "S2 · E7", or "S2 · not started". */
+export function trackerLabel(tracker: Pick<EpisodeTracker, "seasonNumber" | "lastEpisode" | "episodeCount">): string {
+  const season = `S${tracker.seasonNumber}`;
+  if (!tracker.lastEpisode) return `${season} · not started${tracker.episodeCount ? ` · ${tracker.episodeCount} eps` : ""}`;
+  return `${season} · E${tracker.lastEpisode}${tracker.episodeCount ? ` / ${tracker.episodeCount}` : ""}`;
+}

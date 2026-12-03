@@ -6,6 +6,7 @@ import { getUpcomingPage } from "@/lib/discover";
 import { getRecommendations } from "@/lib/recommender";
 import { localDateString } from "@/lib/date";
 import { WatchStatus } from "@/generated/prisma/enums";
+import type { EpisodeTracker } from "@/lib/progress-rules";
 
 /** Origins Browse and the rails cover: Korea, mainland China, Taiwan, Hong Kong. */
 export const DRAMA_ORIGINS = "KR|CN|TW|HK";
@@ -52,9 +53,15 @@ export async function getHomeLibrary() {
 }
 export type HomeDrama = Awaited<ReturnType<typeof getHomeLibrary>>[number];
 
-/** When a Watching show was last touched: its most recently updated open viewing. */
-export function lastActivity(drama: HomeDrama): number {
-  return Math.max(drama.updatedAt.getTime(), ...drama.viewings.filter(v => v.status === WatchStatus.WATCHING).map(v => v.updatedAt.getTime()));
+/**
+ * When a Watching show was last watched, for ordering Continue watching
+ * (Phase 5.1): its latest episode's `watchedAt`; failing that, when its
+ * Watching viewing last changed (started, or set without dates).
+ */
+export function lastActivity(drama: HomeDrama, tracker?: EpisodeTracker | null): number {
+  if (tracker?.lastWatchedAt) return tracker.lastWatchedAt;
+  const updated = drama.viewings.filter(v => v.status === WatchStatus.WATCHING).map(v => v.updatedAt.getTime());
+  return updated.length ? Math.max(...updated) : drama.updatedAt.getTime();
 }
 
 /** Completed, liked, and last finished over six months ago. */

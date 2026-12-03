@@ -6,7 +6,7 @@ import { watchProvidersRegion, parseWatchProviders } from "@/lib/watch-providers
 import { startBackgroundRefresh } from "@/lib/background-refresh"
 import { groupStreamingProviders, subscriptionProviderIds } from "@/lib/services"
 import { prisma } from "@/lib/prisma"
-import { watchingProgress } from "@/lib/progress"
+import { episodeTrackers } from "@/lib/progress"
 import type { LibraryDrama } from "@/lib/library-drama"
 import type { ProviderToggle } from "@/components/media/provider-bar"
 import { LibraryBoard } from "@/components/library/library-board"
@@ -19,15 +19,17 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
   const personId = typeof personParam === "string" && /^\d+$/.test(personParam) ? Number(personParam) : null
   const { region, providerIds } = await getStreamingPreferences()
   const selected = new Set(subscriptionProviderIds(providerIds))
-  // Viewings without episodes, plus an episode count for each (Phase 3), and cast IDs (Phase 4.8).
+  // Viewings without episodes (Phase 3; Watching titles get their episodes through episodeTrackers), and cast IDs (Phase 4.8).
   const rows = await prisma.drama.findMany({
     where: { removedAt: null },
     orderBy: { title: "asc" },
     include: {
-      viewings: { select: { id: true, seasonNumber: true, status: true, createdAt: true, finishedAt: true, episodeCount: true, _count: { select: { episodes: true } } } },
+      viewings: { select: { id: true, seasonNumber: true, status: true, createdAt: true, finishedAt: true, episodeCount: true } },
       credits: { select: { personId: true } },
     },
   })
+
+  const trackers = await episodeTrackers(prisma, rows.filter(d => d.status === "WATCHING").map(d => d.id))
 
   const toggles = new Map<string, ProviderToggle & { yours: boolean }>()
   const dramas: LibraryDrama[] = rows.map(({ viewings, credits, ...drama }) => {
@@ -44,8 +46,8 @@ export default async function LibraryPage({ searchParams }: PageProps<"/library"
       ...drama,
       watchProviders: current ? drama.watchProviders : null,
       watchProvidersSyncedAt: current ? drama.watchProvidersSyncedAt : null,
-      viewings: viewings.map(({ _count: _episodes, ...viewing }) => { void _episodes; return viewing }),
-      progress: drama.status === "WATCHING" ? watchingProgress(viewings) : null,
+      viewings,
+      tracker: trackers.get(drama.id) ?? null,
       serviceKeys: providers.map(p => String(p.id)),
       services: providers.filter(p => p.providerIds.some(id => selected.has(id))).map(p => ({ id: p.id, name: p.name, logoPath: p.logoPath, ...(p.region && { region: p.region }) })),
       personIds: credits.map(c => c.personId),

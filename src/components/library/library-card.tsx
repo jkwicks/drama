@@ -15,6 +15,7 @@ import { formatDateOnly } from "@/lib/date"
 import { seasonBadges } from "@/lib/progress-rules"
 import type { LibraryDrama } from "@/lib/library-drama"
 import { PosterCard } from "@/components/media/poster-card"
+import { EpisodeTracker } from "@/components/tracking/episode-tracker"
 import { EditDramaDialog } from "@/components/edit-drama-dialog"
 import { showToast } from "@/components/toast"
 
@@ -39,7 +40,6 @@ function ReorderHandle({ title, attributes, listeners, handleRef }: { title: str
 function meta(drama: LibraryDrama): string | undefined {
   if (drama.status === WatchStatus.WATCHING) {
     const parts: string[] = []
-    if (drama.progress) parts.push(drama.progress.total ? `S${drama.progress.seasonNumber}: ${drama.progress.watched} of ${drama.progress.total}` : `S${drama.progress.seasonNumber}: ${drama.progress.watched} watched`)
     const estimate = estimateCompletion(drama)
     if (estimate) parts.push(estimate.label)
     return parts.join(". ") || undefined
@@ -114,7 +114,9 @@ export function LibraryCard({ drama, dragHandle }: { drama: LibraryDrama; dragHa
     <>
       <PosterCard href={drama.tmdbId ? `/title/${drama.tmdbId}` : "/library"} title={drama.title} year={drama.releaseYear}
         posterPath={drama.posterPath} country={drama.country} services={drama.services} status={status} liked={drama.liked}
-        meta={meta(drama)} overlay={<>{noMatch}{overlay}</>} />
+        meta={meta(drama)} overlay={<>{noMatch}{overlay}</>}>
+        {drama.tracker && status === WatchStatus.WATCHING && !dragHandle && <EpisodeTracker tracker={drama.tracker} title={drama.title} layout="stack" />}
+      </PosterCard>
       <EditDramaDialog drama={drama} open={editing} onOpenChange={setEditing} onReplaced={() => router.refresh()} />
     </>
   )

@@ -18,8 +18,8 @@ import { parseTmdbSeasons, type TmdbSeasonEntry } from "./tmdb-seasons.ts";
 import { parseSeasonStatuses } from "./watched-seasons.ts";
 import {
   byNewest, currentSeason, deriveShowStatus, isOpenStatus, latestCompletion, nextEpisodeNumber,
-  seasonStatesFromViewings, seasonStatusesFromViewings,
-  type SeasonState, type ViewingStatus, type WatchingProgress,
+  seasonStatesFromViewings, seasonStatusesFromViewings, trackerFor,
+  type EpisodeTracker, type SeasonState, type ViewingStatus, type WatchingProgress,
 } from "./progress-rules.ts";
 
 type Tx = Prisma.TransactionClient;
@@ -337,11 +337,20 @@ export async function markEpisode(tx: Tx, dramaId: string, seasonNumber: number,
   return { viewing: await progressOf(tx, open.id), show: await recomputeDrama(tx, dramaId) };
 }
 
-/** Undo: deletes the viewing's highest episode, reopening the viewing if that episode completed it. */
-export async function unmarkLatestEpisode(tx: Tx, viewingId: string): Promise<EpisodeResult> {
+/**
+ * Undo: deletes the viewing's highest episode, reopening the viewing if that
+ * episode completed it. With `expectedEpisode` (the toast's Undo), it refuses
+ * unless that episode is still the highest, so a repeated or late Undo never
+ * removes a different episode.
+ */
+export async function unmarkLatestEpisode(tx: Tx, viewingId: string, expectedEpisode?: number): Promise<EpisodeResult> {
+  if (expectedEpisode !== undefined) validEpisodeNumber(expectedEpisode);
   const { viewing } = await viewingWithDrama(tx, viewingId);
   if (!viewing.episodes.length) throw new ActionError("There’s no episode to undo.");
   const highest = Math.max(...viewing.episodes.map((e) => e.episodeNumber));
+  if (expectedEpisode !== undefined && highest !== expectedEpisode) {
+    throw new ActionError(highest < expectedEpisode ? `Episode ${expectedEpisode} was already undone.` : `Episode ${highest} is now the latest. Refresh the page.`);
+  }
   const reopen = viewing.status === "COMPLETED" && viewing.episodeCount !== null && highest >= viewing.episodeCount;
   if (reopen) {
     const open = await openViewing(tx, viewing.dramaId, viewing.seasonNumber);
@@ -509,6 +518,29 @@ export async function convertLegacyProgress(tx: Tx, legacy: LegacyProgress): Pro
 }
 
 // ─── Library page ───────────────────────────────────────────────────────────
+
+/**
+ * "+1 Ep" trackers for the given titles that are Watching: each title's
+ * lowest-numbered Watching season, with its episodes (Phase 5.1).
+ */
+export async function episodeTrackers(db: Tx, dramaIds: readonly string[], today = localDateString()): Promise<Map<string, EpisodeTracker>> {
+  const trackers = new Map<string, EpisodeTracker>();
+  if (!dramaIds.length) return trackers;
+  const viewings = await db.viewing.findMany({
+    where: { dramaId: { in: [...dramaIds] }, status: "WATCHING" },
+    select: {
+      id: true, dramaId: true, seasonNumber: true, status: true, createdAt: true, episodeCount: true,
+      episodes: { select: { episodeNumber: true, watchedAt: true } },
+      drama: { select: { tmdbSeasons: true } },
+    },
+  });
+  const byDrama = Map.groupBy(viewings, (v) => v.dramaId);
+  for (const [dramaId, list] of byDrama) {
+    const tracker = trackerFor(dramaId, list, parseTmdbSeasons(list[0].drama.tmdbSeasons), today);
+    if (tracker) trackers.set(dramaId, tracker);
+  }
+  return trackers;
+}
 
 /** Card progress for a Watching show: its lowest-numbered Watching season. */
 export function watchingProgress(viewings: readonly { seasonNumber: number; status: ViewingStatus; episodeCount: number | null; _count: { episodes: number } }[]): WatchingProgress | null {

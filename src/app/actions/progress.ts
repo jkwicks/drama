@@ -39,11 +39,11 @@ export async function markEpisode(dramaId: string, seasonNumber: number, episode
   });
 }
 
-/** Undo: removes the viewing's latest episode. */
-export async function unmarkLatestEpisode(viewingId: string): Promise<ActionResult<EpisodeResult>> {
+/** Undo: removes the viewing's latest episode, only if it is still `expectedEpisode` when that is given. */
+export async function unmarkLatestEpisode(viewingId: string, expectedEpisode?: number): Promise<ActionResult<EpisodeResult>> {
   return write("unmarkLatestEpisode", async (tx) => {
     progress.validRecordId(viewingId, "viewing ID");
-    return progress.unmarkLatestEpisode(tx, viewingId);
+    return progress.unmarkLatestEpisode(tx, viewingId, expectedEpisode);
   });
 }
 
