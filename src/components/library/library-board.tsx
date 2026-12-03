@@ -119,6 +119,7 @@ export function LibraryBoard({ dramas, services, personName }: { dramas: Library
             <Menu.Positioner sideOffset={6} align="end" className="z-50 outline-none">
               <Menu.Popup className="min-w-60 rounded-xl bg-surface-2 p-1 shadow-lg ring-1 ring-white/10 outline-none">
                 <Menu.Item className="flex min-h-11 items-center rounded-lg px-3 text-sm outline-none data-highlighted:bg-surface-3" onClick={() => setBackfill(true)}>Add titles you&rsquo;ve watched…</Menu.Item>
+                <Menu.Item className="flex min-h-11 items-center rounded-lg px-3 text-sm outline-none data-highlighted:bg-surface-3" render={<Link href="/activity" />}>Watching activity</Menu.Item>
                 <Menu.Item className="flex min-h-11 items-center rounded-lg px-3 text-sm outline-none data-highlighted:bg-surface-3" render={<Link href="/settings#advanced" />}>Backup, recovery and refresh</Menu.Item>
               </Menu.Popup>
             </Menu.Positioner>
