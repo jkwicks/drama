@@ -27,7 +27,7 @@ A missing database file is never created: an empty new library would hide the re
 
 ```sh
 npx prisma migrate deploy   # back up first: npm run db:backup
-npm run server:start        # dev server on http://localhost:3001
+npm run deploy              # build and (re)start the service on http://localhost:3000
 ```
 
 This is a personal app with no account or authentication layer. It is meant for the home network only: **never port-forward it**.
@@ -46,11 +46,19 @@ The app runs as a launchd service (`com.drama.server`). The service runs `next s
   6. restarts the service and waits until it answers.
 
   Pages may error for about a minute while it installs and builds.
-- **Stop, start, check:**
-  - `launchctl bootout gui/$(id -u)/com.drama.server` stops it.
-  - `scripts/launchd/install.sh server` starts it again.
-  - `launchctl print gui/$(id -u)/com.drama.server` shows its status.
-  - `scripts/launchd/install.sh uninstall` removes both agents.
+- **Stop, start, restart, check:** there is no separate development server; this service is the only way the app runs.
+
+  ```sh
+  npm run deploy                                             # after code changes: back up, migrate, build, restart
+  launchctl kickstart -k gui/$(id -u)/com.drama.server       # restart without rebuilding (e.g. after editing .env)
+  launchctl bootout gui/$(id -u)/com.drama.server            # stop (it starts again at next login)
+  scripts/launchd/install.sh server                          # start again after a stop
+  launchctl print gui/$(id -u)/com.drama.server | grep -E 'state|pid'   # status
+  tail -f .run/server.log                                    # logs
+  scripts/launchd/install.sh uninstall                       # remove the server and backup agents for good
+  ```
+
+  A plain restart serves the existing `.next` build, so code changes need `npm run deploy`. `npm run dev` is not used; it would clash with the service on port 3000.
 - **Phone access:** `http://<mac-ip>:3000`. Reserve the Mac's IP address in the router's DHCP settings so bookmarks keep working. The app is reachable while the Mac is awake. To keep it serving with the display off, turn on System Settings › Battery › Options › "Prevent automatic sleeping on power adapter when the display is off". A closed lid still sleeps the Mac unless an external display is connected.
 
 The plist templates live in `scripts/launchd/`. `install.sh` fills in this folder's path and the path to `node`, so re-run it after moving the repo or changing Node installs.
@@ -104,8 +112,6 @@ npm run verify   # tests, lint, tsc, prisma validate, production build
 `verify` builds into `.next-verify` (via `NEXT_DIST_DIR`), so it never overwrites the `.next` build the running service uses. `npm run build -- --webpack` is also supported.
 
 Schema changes belong in `prisma/migrations`; run `prisma generate` after applying them. Optional `prisma/seed.ts` / `prisma/backfill.ts` scripts contain project-specific history data: review them before use. Prefer the confirmation-based Backfill UI for imports.
-
-`npm run server:start`, `server:stop`, `server:restart` and `server:status` manage a background **development** server on port 3001 (`DEV_PORT`), logging to `.run/dev.log`. It can run alongside the production service. LAN development origins are configured in `next.config.ts`; adjust them for your network.
 
 TMDB requests have a 10-second timeout per attempt. Network errors, timeouts, 5xx and 429 responses are retried up to 3 attempts with backoff (honouring `Retry-After`), and at most 8 requests run at once. A rejected API key (401) is logged once. To test failure handling, set `TMDB_FAULT_RATE` (0 to 1) to fail that share of per-title availability lookups, or add `TMDB_FAULT_PATH` (a regular expression such as `^/discover/tv`) to fail other requests, e.g. the home rails; leave both unset normally. A failed availability lookup affects only its own Browse card ("Availability unknown") or the title page's Where to watch section. Catalog/upcoming failures offer retries. Search filters and sorts can apply to the current upstream TMDB page; pagination remains available even when a filtered page is empty. Physical touch gestures still need device verification.
 
