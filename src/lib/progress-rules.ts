@@ -70,8 +70,8 @@ export function seasonBadges(viewings: readonly ViewingSummary[], showStatus: Vi
  *   finishing season 1 shows as Dropped. Completed seasons followed only by
  *   unplanned seasons, aired or not, therefore give Completed.
  */
-export function deriveShowStatus(seasonStatuses: Record<number, ViewingStatus>): ViewingStatus {
-  const entries = Object.entries(seasonStatuses).map(([n, status]) => [Number(n), status] as const);
+export function deriveShowStatus(bySeason: Record<number, ViewingStatus>): ViewingStatus {
+  const entries = Object.entries(bySeason).map(([n, status]) => [Number(n), status] as const);
   if (!entries.length) return "PLAN_TO_WATCH";
   if (entries.some(([, status]) => status === "WATCHING")) return "WATCHING";
   if (entries.some(([, status]) => status === "PLAN_TO_WATCH")) return "PLAN_TO_WATCH";

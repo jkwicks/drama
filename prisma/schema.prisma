@@ -88,8 +88,8 @@ model Drama {
   credits       DramaCredit[]
 
   // Watch history (Phase 3). `status` and `lastWatched` above are cached
-  // values derived from these by recomputeDrama (src/lib/progress.ts);
-  // `watchedSeasons` and `seasonStatuses` are no longer written (dropped in Phase 6).
+  // values derived from these by recomputeDrama (src/lib/progress.ts). The
+  // old season columns were dropped in Phase 6.1 (see src/lib/backup/v1.ts).
   viewings      Viewing[]
 }
 
