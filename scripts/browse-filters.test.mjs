@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+const lruCache = await import('../src/lib/lru-cache.ts');
 
 // Phase 4.5: Browse filters live in the URL.
 const exports = {};
@@ -47,7 +48,7 @@ test('Browse: a reversed year range is swapped, pages are capped, and filters ar
 });
 
 test('Browse: Netflix + Korean asks TMDB for Netflix (with its ad tier) in your region, Korean dramas only', () => {
-  const required = { 'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': exports, '@/lib/stand-ins': {}, '@/lib/date': { localDateString: () => '2026-12-03' },
+  const required = { '@/lib/lru-cache': lruCache, 'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': exports, '@/lib/stand-ins': {}, '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/streaming-preferences': {}, '@/lib/prisma': {}, '@/lib/tmdb': {}, '@/generated/prisma/enums': {} };
   const servicesModule = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/services.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: servicesModule });
@@ -72,7 +73,7 @@ test('Browse with Viki and Netflix: an AU query for Netflix and a US query for V
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/services.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: servicesModule });
   const standIns = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/stand-ins.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports: standIns });
-  const required = {
+  const required = { '@/lib/lru-cache': lruCache,
     'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': exports, '@/lib/stand-ins': {}, '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/services': servicesModule, '@/lib/stand-ins': standIns, '@/generated/prisma/enums': {},
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU', providerIds: [8, 344] }) },

@@ -7,6 +7,7 @@ import { DEFAULT_FILTERS, type BrowseFilters } from "@/lib/browse-filters";
 import { localDateString } from "@/lib/date";
 import { WatchStatus } from "@/generated/prisma/enums";
 import { STAND_IN_REGION, isStandInProvider, usesStandIns } from "@/lib/stand-ins";
+import { LruCache } from "@/lib/lru-cache";
 
 const ALL_ORIGINS = ["KR", "CN", "TW", "HK"];
 const MAX_TMDB_PAGE = 500;
@@ -72,13 +73,16 @@ const NON_DRAMA_GENRE_IDS = new Set([10764, 10767, 10763, 99]);
 const MIN_VOTES_FOR_RATING_SORT = 50;
 
 // In-memory, resets on server restart: a browse cache, not the durable per-title sync.
-const providerCache = new Map<string, { providers: WatchProvider[]; ts: number }>();
+// Capped (Phase 6.4) so a long-running server doesn't keep every title it has shown.
+const PROVIDER_CACHE_MAX_ENTRIES = 2000;
+const providerCache = new LruCache<WatchProvider[]>(PROVIDER_CACHE_MAX_ENTRIES, PROVIDER_CACHE_TTL_MS);
 
 async function getCachedWatchProviders(tmdbId: number, region: string): Promise<WatchProvider[]> {
-  const cached = providerCache.get(`${region}:${tmdbId}`);
-  if (cached && Date.now() - cached.ts < PROVIDER_CACHE_TTL_MS) return cached.providers;
+  const key = `${region}:${tmdbId}`;
+  const cached = providerCache.get(key);
+  if (cached) return cached;
   const providers = await getWatchProviders(tmdbId, { region });
-  providerCache.set(`${region}:${tmdbId}`, { providers, ts: Date.now() });
+  providerCache.set(key, providers);
   return providers;
 }
 

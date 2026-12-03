@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+const lruCache = await import('../src/lib/lru-cache.ts');
 
 // Phase 2: TMDB failures stay local to one item.
 function load(file, dependencies, globals = {}) {
@@ -24,7 +25,7 @@ const browseFilters = load('src/lib/browse-filters.ts', {}, { URLSearchParams })
 const streaming = { getStreamingPreferences: async () => ({ region: 'AU', providerIds: [8] }) };
 
 function catalogWith(failingIds) {
-  return load('src/lib/catalog.ts', {
+  return load('src/lib/catalog.ts', { '@/lib/lru-cache': lruCache,
     '@/lib/streaming-preferences': streaming, '@/lib/services': services, '@/generated/prisma/enums': {},
     'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': browseFilters, '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { loadActions } from './support/actions.mjs';
+const lruCache = await import('../src/lib/lru-cache.ts');
 
 // Execute the real TypeScript modules with isolated HTTP/database dependencies.
 // No live TMDB calls or writes to the user's database.
@@ -70,7 +71,7 @@ test('Backfill reports entry IDs independently, continues after failure, and ret
 for (const availability of ['all', 'mine']) {
   test(`Empty filtered search page retains later TMDB pages (${availability})`, async () => {
     const browseFilters = load('src/lib/browse-filters.ts', {});
-    const catalog = load('src/lib/catalog.ts', {
+    const catalog = load('src/lib/catalog.ts', { '@/lib/lru-cache': lruCache,
       '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
       '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
       '@/lib/tmdb': {

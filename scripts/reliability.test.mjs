@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { loadActions } from './support/actions.mjs';
+const lruCache = await import('../src/lib/lru-cache.ts');
 
 function load(file, dependencies, globals = {}) {
   const exports = {};
@@ -90,7 +91,7 @@ test('Search distinguishes empty results from failures and configures HTTP timeo
 test('A failed provider lookup affects one card, is not cached, and regions are separate', async () => {
   let fail = true;
   const lookups = [];
-  const api = load('src/lib/catalog.ts', {
+  const api = load('src/lib/catalog.ts', { '@/lib/lru-cache': lruCache,
     'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': load('src/lib/browse-filters.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/streaming-preferences': streaming, '@/lib/services': services,
     '@/generated/prisma/enums': {}, '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama: { findMany: async () => [] } } },
@@ -118,7 +119,7 @@ test('A failed provider lookup affects one card, is not cached, and regions are 
 // Phase 4.5: with no subscriptions there are no service toggles; "not on my services" keeps everything.
 test('No subscriptions: "not on my services" keeps every title and sends no provider filter', async () => {
   const calls = [];
-  const api = load('src/lib/catalog.ts', {
+  const api = load('src/lib/catalog.ts', { '@/lib/lru-cache': lruCache,
     'next/cache': { unstable_cache: fn => fn }, '@/lib/browse-filters': load('src/lib/browse-filters.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/date': { localDateString: () => '2026-12-03' },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'AU', providerIds: [] }) },
     '@/lib/services': services, '@/generated/prisma/enums': {},
