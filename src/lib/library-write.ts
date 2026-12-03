@@ -59,7 +59,6 @@ export function newDramaData(enriched: EnrichedDramaData, region: string) {
     backdropPath: enriched.backdropPath,
     releaseYear: enriched.releaseYear,
     genres: enriched.genres,
-    cast: enriched.cast,
     watchProviders: serializeWatchProviders(enriched.watchProviders, region),
     watchProvidersSyncedAt: new Date(),
     tmdbSeasons: serializeTmdbSeasons(enriched.tmdbSeasons),

@@ -8,7 +8,7 @@ This document records every external data source the app uses, the terms that ap
 | **Next review due** | **2 June 2027** (no later than 2 December 2027) |
 | Owner | The app's single user |
 
-> **Action due before the next review:** all 325 active titles were last synced from TMDB between 25 Aug and 6 Oct 2026. TMDB's 6-month limit (see [§2.1](#21-tmdb-the-movie-database)) means every title must be refreshed **by 25 Feb 2027**. Run Settings › Advanced › Refresh library → "Refresh all titles" in January 2027. Do this even though the Phase 2 background refresh is in place: it catches up every title once after Phase 2 is deployed (none have cast or AU availability yet), but it does not keep refreshing titles just because they are old (see [§4](#4-what-is-stored-and-how-long)).
+> **Data age:** every title was refreshed on 2–3 Dec 2026. From Phase 6.8 the background refresh also refreshes the 10 oldest titles (synced over 30 days ago, removed titles included) on each run, so nothing should approach TMDB's 6-month limit (see [§2.1](#21-tmdb-the-movie-database)) while the app is in use. Check with `npm run data:review` ([§4.3](#43-freshness-queries)). If the app goes unused for months, run Settings › Advanced › Refresh library → "Refresh all titles".
 
 ---
 
@@ -60,7 +60,7 @@ Work through this list at each review, then add a row to the [review log](#7-rev
 | `/search/tv` | Search page, Browse search, Backfill, Replace match | In use |
 | `/tv/{id}` with `append_to_response=aggregate_credits,alternative_titles,watch/providers` | Add, refresh and replace match: details, airing data, cast, alternative titles and availability in **one request per title** (Phase 2.3) | In use |
 | `/tv/{id}` with `append_to_response=aggregate_credits` | Title pages: details, seasons and the live cast for titles not in the library (Phase 4.3). The same request lists the seasons for the Watching season picker in Search and Browse (Phase 5.5); nothing from it is stored before the title is added | In use |
-| `/tv/{id}/credits` | Cast names of recommendation candidates (titles not in the library) | In use by recommendations only. Library titles use `aggregate_credits` since Phase 2.3. |
+| `/tv/{id}/credits` | Top-billed cast of recommendation candidates (titles not in the library), matched to your library's cast by TMDB person ID (Phase 6.8). Not stored. | In use by recommendations only. Library titles use `aggregate_credits` since Phase 2.3. |
 | `/tv/{id}/watch/providers` | Streaming availability (JustWatch data) for Browse cards and title pages; library titles get it appended to `/tv/{id}`. Every region in the response is used: your region, plus Viki and iQIYI from US (Phase 4.10) | In use |
 | `/discover/tv` | Browse (with `watch_region=US` for Viki/iQIYI), Upcoming, recommendations, home rails (Phase 4.4) | In use |
 | `/genre/tv/list` | Recommender; Browse genre filter (cached a week) | In use |
@@ -145,29 +145,32 @@ Where they appear: the app footer on every page and **Settings › About** (sinc
 
 | Data | Where | Freshness timestamp | Refreshed by |
 |---|---|---|---|
-| Title, original title, overview, poster, backdrop, year, genres, cast names, origin country | `Drama` | `watchProvidersSyncedAt` (refresh updates metadata and providers together) | Manual Refresh. The Phase 2.5 background refresh covers Watching titles and titles still catching up (another region, or no cast), not titles that are merely old. |
+| Title, original title, overview, poster, backdrop, year, genres, origin country | `Drama` (the comma-separated `cast` names column was dropped in Phase 6.8; cast is in `DramaCredit`) | `watchProvidersSyncedAt` (refresh updates metadata and providers together) | Manual Refresh, and the background refresh: Watching titles, titles still catching up (another region, or no cast), and since Phase 6.8 the 10 oldest titles over 30 days old on every run, removed titles included. |
 | Streaming availability (JSON, tagged with region; Viki/iQIYI US entries marked `region: "US"`, and `standIns: "US"` once looked up) | `Drama.watchProviders` | `watchProvidersSyncedAt` | Same |
 | Airing data (next and last episode, episode count, TMDB status) | `Drama.*Episode*`, `tmdbShowStatus` | `airingSyncedAt` | Refresh (Watching titles only); background every 12 h (Phase 2.5) |
 | Season list | `Drama.tmdbSeasons` (Phase 2.4) | `watchProvidersSyncedAt` | Same as metadata |
 | Alternative titles | `Drama.altTitles` (Phase 2.6) | `watchProvidersSyncedAt` | Same |
-| Cast with person IDs | `Person`, `DramaCredit` (Phase 2.8) | `Person.fetchedAt`; the credits follow the drama's sync | Add, refresh and the background job |
-| Actor filmographies and biographies | `PersonCache` (Phase 4.8) | `fetchedAt` | Fetched when an actor page is opened, cached 7 days |
+| Cast with person IDs | `Person`, `DramaCredit` (Phase 2.8) | `Person.fetchedAt`; the credits follow the drama's sync | Add, refresh and the background job. `Person` rows no title credits any more are deleted by the background job (Phase 6.8). |
+| Actor filmographies and biographies | `PersonCache` (Phase 4.8) | `fetchedAt` | Fetched when an actor page is opened, cached 7 days. Rows over 6 months old are deleted after an actor page is opened and by every background run (Phase 6.8). |
 | MyDramaList and AsianWiki IDs | `Person` / `Drama` link fields (Phase 4.8) | `linksFetchedAt` | Wikidata (CC0, so not subject to the TMDB limit), re-checked every 6 months |
 
-**Rule:** no TMDB-derived row may be older than 6 months. Phase 6.8 adds a background job that refreshes the oldest titles continuously, plus `npm run data:review`, which reports data age. Until then, run a manual "Refresh all" at least every 5 months.
+**Rule:** no TMDB-derived row may be older than 6 months. The background refresh keeps titles current while the app is used (Phase 6.8), and `npm run data:review` reports data age. If it reports titles over 5 months old, run a manual "Refresh all".
 
 ### 4.2 Other copies of TMDB data
 
 | Copy | Retention | Note |
 |---|---|---|
-| In-memory provider cache (`catalog.ts`) | 6 hours | Fine |
-| Next.js data cache (`unstable_cache`, on disk under `.next/cache`) | Home rails, upcoming and recommendations 1 hour; Browse pages 10 minutes; service list 6 hours; genre list 1 week; Wikidata answers 1 week | Fine. Failures aren't cached. |
+| In-memory provider cache (`catalog.ts`) | 6 hours, at most 2,000 titles (Phase 6.4) | Fine |
+| Next.js data cache (`unstable_cache`, on disk under `.next/cache/fetch-cache`) | Home rails, upcoming and recommendations 1 hour; Browse pages 10 minutes; service list 6 hours; genre list 1 week; Wikidata answers 1 week | Fine. Failures aren't cached. An entry nobody requests again stays on disk; `npm run data:review` reports the oldest file. |
+| Next.js image cache (`.next/cache/images`, optimised TMDB artwork) | Until the folder is deleted | `npm run data:review` reports the oldest file. Delete the folder if it holds files over 5 months old; the app rebuilds it. |
 | In-memory genre cache (`recommender.ts`) | 1 week (Phase 2.1) | Fine. Before Phase 2 it lasted as long as the server process. |
 | Nightly SQLite backups (iCloud Drive `DramaBackups`, or `DRAMA_BACKUP_DIR`) | 30 days (Phase 0.3) | Fine |
 | Manual JSON exports (Backup & recovery) | Kept for as long as you keep the files | Delete or replace exports more than 6 months old, or re-export after a refresh. |
 | `.run/drama-before-recovery-2026-10-05.db` | Indefinite | Delete once Phase 0 backups exist, and **by 25 Feb 2027 at the latest**. |
 
 ### 4.3 Freshness queries
+
+`npm run data:review` (Phase 6.8) runs all of this, read-only, and also reports the cast, actor-page and Wikidata timestamps, cache sizes and the newest backup. It exits with code 1 when something needs action. Use `-- --db /path/to/copy.db` to check another file. The raw queries:
 
 Timestamps are stored as ISO text (e.g. `2026-08-25T01:45:36.008+00:00`), so compare against `strftime('%Y-%m-%dT%H:%M:%S', …)`. Run against the live database (read-only):
 
@@ -189,7 +192,7 @@ Baseline on 2 Dec 2026: 328 rows, oldest sync `2026-08-25`, newest `2026-10-06`.
 ### 4.4 Purge procedure if TMDB access ends
 
 1. Back up the database.
-2. Clear TMDB-derived fields: overview, artwork paths, genres, cast, providers, airing data, seasons and alternative titles on `Drama`; the `Person`, `DramaCredit` and `PersonCache` tables.
+2. Clear TMDB-derived fields: overview, artwork paths, genres, providers, airing data, seasons and alternative titles on `Drama`; the `Person`, `DramaCredit` and `PersonCache` tables.
 3. **Keep your own data:** status, ratings, likes, dates, viewings and episodes. Titles and TMDB IDs are needed to identify shows; if the termination notice requires removing them too, keep your own titles instead.
 4. Delete exports and backups that contain TMDB content, or keep only a version with that content removed.
 5. Record what was done in the review log.
@@ -203,6 +206,7 @@ Baseline on 2 Dec 2026: 328 rows, oldest sync `2026-08-25`, newest `2026-10-06`.
 | API key valid | Load Browse | Results appear. (A 401 means the key was revoked or changed; rotate it in TMDB account settings and `.env`.) |
 | TMDB errors | `grep -c "TMDB" .run/server.log` and look at recent lines | No sustained 429s or timeouts |
 | Background refresh running (Phase 2.5) | Watching titles' `airingSyncedAt` | Within 24 h |
+| Data age, caches, backups (Phase 6.8) | `npm run data:review` | "Nothing needs action" |
 | Backups | `ls -lt ~/Library/Mobile\ Documents/com~apple~CloudDocs/DramaBackups \| head` | Last night's backup exists and is not empty |
 | Availability region | Settings shows **AU**; cards show AU availability | No titles stuck with "availability hidden" from another region |
 | Link-outs (Phase 4.8) | Open 3 actor pages | MyDramaList and AsianWiki buttons, where present, open the right page |

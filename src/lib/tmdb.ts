@@ -35,7 +35,6 @@ export interface EnrichedDramaData {
   backdropPath: string | null;
   releaseYear: number | null;
   genres: string | null;
-  cast: string | null;
   watchProviders: WatchProvider[];
   /** Airing signal from the same response. */
   airing: AiringInfo;
@@ -217,19 +216,11 @@ export async function fetchTvBundle(tmdbId: number): Promise<TmdbTvBundle> {
   return data;
 }
 
-function topCastNames(cast: { name: string; order: number }[] | undefined, count: number): string[] {
-  return [...(cast ?? [])]
-    .sort((a, b) => a.order - b.order)
-    .slice(0, count)
-    .map((member) => member.name);
-}
-
 function enrichFromBundle(
   bundle: TmdbTvBundle,
   base: Pick<DramaSuggestion, "tmdbId" | "title" | "originalTitle" | "posterPath" | "releaseYear" | "country">,
   region: string,
 ): EnrichedDramaData {
-  const topCast = topCastNames(bundle.aggregate_credits?.cast, 5);
   return {
     tmdbId: base.tmdbId,
     title: base.title,
@@ -244,7 +235,6 @@ function enrichFromBundle(
     genres: bundle.genres?.length
       ? bundle.genres.map((g) => g.name).join(", ")
       : null,
-    cast: topCast.length ? topCast.join(", ") : null,
     watchProviders: providersForRegion(bundle["watch/providers"], region),
     airing: airingFromDetails(bundle),
     tmdbSeasons: seasonsFromTmdb(bundle.seasons),

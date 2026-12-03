@@ -44,7 +44,6 @@ export async function syncDramaFromTmdb(drama: SyncableDrama, region: string): P
         posterPath: enriched.posterPath,
         backdropPath: enriched.backdropPath,
         genres: enriched.genres,
-        cast: enriched.cast,
         watchProviders: serializeWatchProviders(enriched.watchProviders, region),
         watchProvidersSyncedAt: syncedAt,
         tmdbSeasons: serializeTmdbSeasons(enriched.tmdbSeasons),

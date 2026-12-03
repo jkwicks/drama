@@ -84,9 +84,16 @@ test('Phase 4.10: availability lookups add Viki from the US listing, marked US, 
 function recommender({ failCredits = [], now = { value: Date.parse('2026-12-02T00:00:00Z') }, genreCalls = { count: 0 } } = {}) {
   class FakeDate extends Date { static now() { return now.value; } }
   return load('src/lib/recommender.ts', {
-    '@/lib/prisma': { prisma: { drama: { findMany: async () => [
-      { title: 'Liked', status: 'COMPLETED', rating: 9, genres: 'Drama', cast: 'Actor A', country: 'KR', tmdbId: 99 },
-    ] } } },
+    '@/lib/prisma': { prisma: {
+      drama: { findMany: async () => [
+        { id: 'liked', title: 'Liked', status: 'COMPLETED', rating: 9, genres: 'Drama', country: 'KR', tmdbId: 99 },
+      ] },
+      // The stored cast (DramaCredit), ordered by title then billing order.
+      dramaCredit: { findMany: async () => [
+        { dramaId: 'liked', personId: 7, person: { name: 'Actor A' } },
+        { dramaId: 'liked', personId: 8, person: { name: 'Actor B' } },
+      ] },
+    } },
     '@/generated/prisma/enums': { WatchStatus: { COMPLETED: 'COMPLETED' }, Country: { KR: 'KR', CN: 'CN' } },
     '@/lib/tmdb': {
       inferCountry: () => 'KR',
@@ -95,7 +102,8 @@ function recommender({ failCredits = [], now = { value: Date.parse('2026-12-02T0
         if (path === '/discover/tv') return { data: { results: [1, 2].map(id => ({ id, name: `Rec ${id}`, genre_ids: [18], vote_average: 8 })) } };
         const id = Number(path.split('/')[2]);
         if (failCredits.includes(id)) throw new Error('Timeout');
-        return { data: { cast: [{ name: 'Actor A', order: 0 }] } };
+        // Rec 2 spells the actor differently: the match is by person ID.
+        return { data: { cast: [{ id: 99, name: 'Someone else', order: 1 }, { id: 7, name: id === 2 ? 'Actor A.' : 'Actor A', order: 0 }] } };
       } },
     },
   }, { Date: FakeDate });
@@ -107,7 +115,8 @@ test('Recommendations: a failed cast lookup drops only the "Features" reason', a
   assert.equal(recs.length, 2);
   assert.deepEqual(Array.from(recs[0].cast), []);
   assert.ok(!recs[0].reasons.some(reason => reason.startsWith('Features')));
-  assert.ok(recs[1].reasons.includes('Features Actor A'));
+  assert.ok(recs[1].reasons.includes('Features Actor A'), 'matched by ID, named as stored');
+  assert.deepEqual(Array.from(recs[1].cast), ['Actor A.', 'Someone else']);
 });
 
 test('Recommendations: the genre list is cached for a week, then fetched again', async () => {
@@ -267,9 +276,10 @@ function candidate(id, fields) {
   return { id, tmdbId: Number(id.replace(/\D/g, '')) || 1, title: id, originalTitle: null, posterPath: null, releaseYear: null, country: 'KR',
     status: 'COMPLETED', airingSyncedAt: null, watchProvidersSyncedAt: new Date(NOW - 24 * HOUR), ...au(), ...fields };
 }
-function backgroundWith(rows, sync = async () => {}) {
+function backgroundWith(rows, sync = async () => {}, person = { purgeOldPeople: async () => 0, purgeUnusedPeople: async () => 0 }) {
   const synced = [];
   const api = load('src/lib/background-refresh.ts', {
+    '@/lib/person': person,
     '@/lib/prisma': { prisma: { drama: { findMany: async () => rows.map(({ creditCount, ...row }) => ({ ...row, _count: { credits: creditCount } })) } } },
     '@/lib/library-sync': { syncDramaFromTmdb: async (drama, region) => { synced.push([drama.id, region]); await sync(drama); } },
     '@/lib/watch-providers': load('src/lib/watch-providers.ts', { '@/lib/services': services, '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}) }),
@@ -307,11 +317,43 @@ test('Background refresh caps a run at 10 Watching and 20 catch-up titles', () =
   assert.equal(picked.catchUp.length, 20);
 });
 
+// Phase 6.8: TMDB data must not pass 6 months, so old titles are refreshed continuously.
+test('Background refresh then takes up to 10 titles synced over 30 days ago, oldest first, removed ones included', () => {
+  const DAY = 24 * HOUR;
+  const rows = [
+    candidate('recent', { watchProvidersSyncedAt: new Date(NOW - 29 * DAY) }),
+    candidate('old', { watchProvidersSyncedAt: new Date(NOW - 40 * DAY) }),
+    candidate('older-removed', { watchProvidersSyncedAt: new Date(NOW - 150 * DAY), removedAt: new Date(NOW - 100 * DAY) }),
+    candidate('removed-watching', { status: 'WATCHING', airingSyncedAt: null, watchProvidersSyncedAt: new Date(NOW - 2 * DAY), removedAt: new Date(NOW - DAY) }),
+    candidate('removed-no-cast', { creditCount: 0, watchProvidersSyncedAt: new Date(NOW - 2 * DAY), removedAt: new Date(NOW - DAY) }),
+    candidate('catching-up', { creditCount: 0, watchProvidersSyncedAt: new Date(NOW - 200 * DAY) }),
+    ...Array.from({ length: 12 }, (_, i) => candidate(`bulk${i}`, { watchProvidersSyncedAt: new Date(NOW - (60 + i) * DAY) })),
+  ];
+  const { api } = backgroundWith(rows);
+  const picked = api.pickRefreshTitles(rows, 'AU', NOW);
+  assert.deepEqual(picked.watching.map(d => d.id), [], 'removed titles are not refreshed as Watching');
+  assert.deepEqual(picked.catchUp.map(d => d.id), ['catching-up'], 'nor caught up');
+  assert.equal(picked.oldest.length, 10);
+  assert.deepEqual(picked.oldest.slice(0, 3).map(d => d.id), ['older-removed', 'bulk11', 'bulk10']);
+  assert.ok(!picked.oldest.some(d => d.id === 'recent' || d.id === 'catching-up'));
+});
+
+test('Background refresh deletes old cached people and unused Person rows, and survives a pruning failure', async () => {
+  const calls = [];
+  const person = { purgeOldPeople: async (_db, now) => { calls.push(now.toISOString()); return 2; }, purgeUnusedPeople: async () => 3 };
+  const { api } = backgroundWith([], async () => {}, person);
+  const result = await api.runBackgroundRefresh('AU', { now: NOW, sleep: async () => {} });
+  assert.equal(result.purged, 5);
+  assert.deepEqual(calls, [new Date(NOW).toISOString()]);
+  const failing = backgroundWith([], async () => {}, { purgeOldPeople: async () => { throw new Error('locked'); }, purgeUnusedPeople: async () => 0 });
+  assert.equal((await failing.api.runBackgroundRefresh('AU', { now: NOW, sleep: async () => {} })).purged, 0);
+});
+
 test('Background refresh continues past a failed title and uses the given region', async () => {
   const rows = [candidate('a', { creditCount: 0 }), candidate('b', { creditCount: 0 })];
   const { api, synced } = backgroundWith(rows, async (drama) => { if (drama.id === 'a') throw new Error('TMDB down'); });
   const result = await api.runBackgroundRefresh('AU', { now: NOW, sleep: async () => {} });
-  assert.deepEqual(JSON.parse(JSON.stringify(result)), { watching: 0, catchUp: 2, updated: 1, failed: 1 });
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), { watching: 0, catchUp: 2, oldest: 0, updated: 1, failed: 1, purged: 0 });
   assert.deepEqual(synced, [['a', 'AU'], ['b', 'AU']]);
 });
 
@@ -334,7 +376,7 @@ test('Background refresh runs one at a time, at most every 10 minutes', async ()
 test('Background refresh never rejects, even if loading titles fails', async () => {
   const api = load('src/lib/background-refresh.ts', {
     '@/lib/prisma': { prisma: { drama: { findMany: async () => { throw new Error('Database locked'); } } } },
-    '@/lib/library-sync': {}, '@/lib/watch-providers': {}, '@/generated/prisma/enums': { WatchStatus: {} },
+    '@/lib/library-sync': {}, '@/lib/watch-providers': {}, '@/generated/prisma/enums': { WatchStatus: {} }, '@/lib/person': {},
   });
   assert.equal(await api.startBackgroundRefresh('AU', NOW), null);
 });

@@ -38,7 +38,7 @@ async function setup() {
     '@/lib/streaming-preferences': { ...preferences, getStreamingPreferences: async () => ({ region: 'AU' }) },
     '@/lib/queue': {}, '@/lib/prisma': { prisma },
     '@/lib/library-sync': {}, '@/lib/tmdb-seasons': tmdbSeasons,
-    '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => { lookups.count++; return { ...value, overview: 'New synopsis', genres: 'Drama', cast: 'Actor', backdropPath: null, watchProviders: [] }; } },
+    '@/lib/tmdb': { getDramaDetailsByTmdbId: async value => { lookups.count++; return { ...value, overview: 'New synopsis', genres: 'Drama', backdropPath: null, watchProviders: [] }; } },
     '@/lib/date': date, '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify },
     '@/lib/backup/v1': backupV1, '@/generated/prisma/enums': { WatchStatus: statuses },
     '@/lib/action-result': actionResult, '@/lib/progress': progress, '@/lib/backup-viewings': backupViewings,

@@ -38,7 +38,7 @@ export async function importLibrary(json: string, mode: "skip" | "replace") {
     const version: 1 | 2 = backup.version;
     if (backup.dramas.length > 10000) throw new ActionError("The backup has more than 10,000 titles.");
     const settings = parseBackupSettings(backup.settings);
-    const strings = ["title", "originalTitle", "overview", "posterPath", "backdropPath", "genres", "cast", "tmdbShowStatus", "watchProviders", "tmdbSeasons", "altTitles", "originCountry"] as const;
+    const strings = ["title", "originalTitle", "overview", "posterPath", "backdropPath", "genres", "tmdbShowStatus", "watchProviders", "tmdbSeasons", "altTitles", "originCountry"] as const;
     const dates = ["lastWatched", "nextEpisodeAirDate", "lastEpisodeAirDate", "airingSyncedAt", "watchProvidersSyncedAt", "removedAt", "createdAt", "updatedAt"] as const;
     const numbers = ["tmdbId", "releaseYear", "rating", "sortOrder", "nextEpisodeNumber", "seasonEpisodeCount"] as const;
     const seenIds = new Set<string>(); const seenTmdb = new Set<number>();

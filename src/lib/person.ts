@@ -127,6 +127,16 @@ export async function getPerson(db: Db, id: number, fetchPerson: (id: number) =>
   }
 }
 
+/**
+ * Deletes Person rows that no library title credits any more (Phase 6.8):
+ * a title's cast changed on refresh, or the title was replaced. Removed
+ * titles keep their credits, so their people stay.
+ */
+export async function purgeUnusedPeople(db: Db): Promise<number> {
+  const { count } = await db.person.deleteMany({ where: { credits: { none: {} } } });
+  return count;
+}
+
 /** Deletes cached people over 6 months old (TMDB's caching limit). */
 export async function purgeOldPeople(db: Db, now = new Date()): Promise<number> {
   const { count } = await db.personCache.deleteMany({ where: { fetchedAt: { lt: new Date(now.getTime() - PERSON_MAX_AGE_MS) } } });

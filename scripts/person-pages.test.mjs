@@ -64,6 +64,17 @@ test('Person cache: TMDB 404 means no such person; other failures throw; old row
   assert.deepEqual((await prisma.personCache.findMany()).map(r => r.personId), [2]);
 });
 
+test('Person rows no title credits any more are deleted; removed titles keep theirs (Phase 6.8)', async () => {
+  const { prisma } = await createTestDatabase();
+  const fetchedAt = new Date('2026-12-01T00:00:00Z');
+  await prisma.person.createMany({ data: [1, 2, 3].map(id => ({ id, name: `Person ${id}`, fetchedAt })) });
+  await prisma.drama.create({ data: { id: 'active', title: 'Active', country: 'KR', credits: { create: [{ personId: 1, order: 0 }] } } });
+  await prisma.drama.create({ data: { id: 'removed', title: 'Removed', country: 'KR', removedAt: fetchedAt, credits: { create: [{ personId: 2, order: 0 }] } } });
+  assert.equal(await person.purgeUnusedPeople(prisma), 1);
+  assert.deepEqual((await prisma.person.findMany({ orderBy: { id: 'asc' } })).map(p => p.id), [1, 2]);
+  assert.equal(await person.purgeUnusedPeople(prisma), 0);
+});
+
 test('Wikidata: one SPARQL request to query.wikidata.org with a descriptive User-Agent; IDs validated', async () => {
   const requests = [];
   const links = await wikidata.fetchLinks('person', 1347525, async (url, options) => {

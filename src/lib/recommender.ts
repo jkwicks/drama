@@ -32,6 +32,7 @@ interface TmdbDiscoverResponse {
 }
 
 interface TmdbCastMember {
+  id: number;
   name: string;
   order: number;
 }
@@ -152,6 +153,32 @@ async function fetchDiscoverCandidates(
   return collected;
 }
 
+/** How many top-billed cast members of each title count, here and for candidates. */
+const TOP_BILLED = 5;
+
+/**
+ * The five actors who appear most often among the top-billed cast of these
+ * library titles, from the stored cast with TMDB person IDs (DramaCredit).
+ */
+async function topActorsOf(dramaIds: string[]): Promise<{ id: number; name: string }[]> {
+  const credits = await prisma.dramaCredit.findMany({
+    where: { dramaId: { in: dramaIds } },
+    orderBy: [{ dramaId: "asc" }, { order: "asc" }],
+    select: { dramaId: true, personId: true, person: { select: { name: true } } },
+  });
+  const names = new Map<number, string>();
+  const perDrama = new Map<string, number>();
+  const ids: string[] = [];
+  for (const credit of credits) {
+    const seen = perDrama.get(credit.dramaId) ?? 0;
+    if (seen >= TOP_BILLED) continue;
+    perDrama.set(credit.dramaId, seen + 1);
+    names.set(credit.personId, credit.person.name);
+    ids.push(String(credit.personId));
+  }
+  return topEntries(tally(ids), 5).map((id) => ({ id: Number(id), name: names.get(Number(id)) ?? "" }));
+}
+
 /**
  * Builds personalized TV recommendations from the user's completed, highly
  * rated dramas (falling back to all completed dramas if none are rated).
@@ -172,7 +199,7 @@ export async function getRecommendations(): Promise<Recommendation[]> {
   if (baseSet.length === 0) return [];
 
   const topGenres = topEntries(tally(baseSet.flatMap((d) => splitField(d.genres))), 3);
-  const topActors = topEntries(tally(baseSet.flatMap((d) => splitField(d.cast))), 5);
+  const topActors = await topActorsOf(baseSet.map((d) => d.id));
   const genreSourceTitles = new Map(
     topGenres.map((genre) => [genre, bestDramaTitleForGenre(genre, baseSet)] as const)
   );
@@ -200,15 +227,14 @@ export async function getRecommendations(): Promise<Recommendation[]> {
   return Promise.all(
     candidates.map(async (item) => {
       // A failed cast lookup only loses the "Features …" reason.
-      let castNames: string[] = [];
+      let topCast: TmdbCastMember[] = [];
       try {
         const { data: credits } = await tmdb.get<TmdbCreditsResponse>(
           `/tv/${item.id}/credits`
         );
-        castNames = [...(credits.cast ?? [])]
+        topCast = [...(credits.cast ?? [])]
           .sort((a, b) => a.order - b.order)
-          .slice(0, 5)
-          .map((m) => m.name);
+          .slice(0, TOP_BILLED);
       } catch (err) {
         console.warn(
           `TMDB credits fetch failed for tv/${item.id}:`,
@@ -233,11 +259,10 @@ export async function getRecommendations(): Promise<Recommendation[]> {
         );
       }
 
-      const matchedActor = topActors.find((actor) =>
-        castNames.some((name) => name.toLowerCase() === actor.toLowerCase())
-      );
+      // Matched by TMDB person ID (Phase 6.8), so romanization differences don't matter.
+      const matchedActor = topActors.find((actor) => topCast.some((member) => member.id === actor.id));
       if (matchedActor) {
-        reasons.push(`Features ${matchedActor}`);
+        reasons.push(`Features ${matchedActor.name}`);
       }
 
       return {
@@ -253,7 +278,7 @@ export async function getRecommendations(): Promise<Recommendation[]> {
         voteAverage: item.vote_average,
         country: inferCountry(item),
         genres: genreNames,
-        cast: castNames,
+        cast: topCast.map((member) => member.name),
         reasons,
         because,
       };

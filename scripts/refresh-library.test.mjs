@@ -50,7 +50,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false,
     } }) },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
   });
-  const old = { overview: 'Old overview', cast: 'Old actor', genres: 'Old genre', backdropPath: '/old-bg.jpg', watchProviders: '[{"id":8}]', watchProvidersSyncedAt: new Date('2020-01-01'), airingSyncedAt: new Date('2020-01-01') };
+  const old = { overview: 'Old overview', genres: 'Old genre', backdropPath: '/old-bg.jpg', watchProviders: '[{"id":8}]', watchProvidersSyncedAt: new Date('2020-01-01'), airingSyncedAt: new Date('2020-01-01') };
   const rows = [1, 2].map(id => ({ ...old, id: String(id), tmdbId: id, title: `Show ${id}`, country: 'KR', status, ...rowOverrides }));
   const before = rows.map(row => ({ ...row }));
   let revalidated = false;
@@ -140,7 +140,6 @@ test('Successful empty availability clears old providers', async () => {
   const { rows, result } = await scenario(null, 'WATCHING');
   assert.deepEqual(JSON.parse(JSON.stringify(result)), { updated: 2, failed: 0, total: 2, failures: [] });
   assert.equal(rows[0].watchProviders, '[]');
-  assert.equal(rows[0].cast, 'New actor, Second actor');
   assert.equal(rows[0].airingSyncedAt, rows[0].watchProvidersSyncedAt);
 });
 
