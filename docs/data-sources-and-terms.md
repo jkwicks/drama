@@ -59,7 +59,7 @@ Work through this list at each review, then add a row to the [review log](#7-rev
 |---|---|---|
 | `/search/tv` | Search page, Browse search, Backfill, Replace match | In use |
 | `/tv/{id}` with `append_to_response=aggregate_credits,alternative_titles,watch/providers` | Add, refresh and replace match: details, airing data, cast, alternative titles and availability in **one request per title** (Phase 2.3) | In use |
-| `/tv/{id}` with `append_to_response=aggregate_credits` | Title pages: details, seasons and the live cast for titles not in the library (Phase 4.3) | In use |
+| `/tv/{id}` with `append_to_response=aggregate_credits` | Title pages: details, seasons and the live cast for titles not in the library (Phase 4.3). The same request lists the seasons for the Watching season picker in Search and Browse (Phase 5.5); nothing from it is stored before the title is added | In use |
 | `/tv/{id}/credits` | Cast names of recommendation candidates (titles not in the library) | In use by recommendations only. Library titles use `aggregate_credits` since Phase 2.3. |
 | `/tv/{id}/watch/providers` | Streaming availability (JustWatch data) for Browse cards and title pages; library titles get it appended to `/tv/{id}`. Every region in the response is used: your region, plus Viki and iQIYI from US (Phase 4.10) | In use |
 | `/discover/tv` | Browse (with `watch_region=US` for Viki/iQIYI), Upcoming, recommendations, home rails (Phase 4.4) | In use |
@@ -231,5 +231,6 @@ These are known and accepted. Recheck at review whether any have become worse or
 
 | Date | Reviewer | Summary | Follow-ups |
 |---|---|---|---|
+| 3 Dec 2026 | Claude Code (Phase 5, not a full review) | No new sources or stored TMDB data. Existing endpoints gained uses: `/tv/{id}` for the Watching season picker, `/search/tv` for Replace match through a server action. Watch history and the Activity page are your own data. | None. |
 | 3 Dec 2026 | Claude Code (Phase 4, not a full review) | TMDB and JustWatch credits now shown (footer, Settings › About), with the official TMDB logo. Wikidata in use for link-outs; P4983 and the other four properties verified, with their URL formats; User-Agent has no contact details (owner's choice). Endpoints for title pages, actor pages and recommendations/similar in use. Viki and iQIYI shown from US listings. New caches listed in §4.2. | Still to verify in a browser: the JustWatch wording, Wikimedia's User-Agent policy and Wikidata licence pages, and the MyDramaList and AsianWiki terms. |
 | 2 Dec 2026 | Owner (prepared with Claude Code) | First version. TMDB terms verified. MyDramaList and AsianWiki terms unreadable (HTTP 403); both set to link-out only. Wikidata properties confirmed except P4983. Oldest TMDB sync 25 Aug 2026. TMDB credit not yet shown. | Refresh all titles by 25 Feb 2027. Add the TMDB credit (Phase 4.2). Verify the JustWatch wording, P4983, Wikimedia policy, and the MyDramaList and AsianWiki terms in a browser. Give the genre cache a TTL. Delete `.run/drama-before-recovery-2026-10-05.db` by 25 Feb 2027. |
