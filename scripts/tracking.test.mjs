@@ -92,3 +92,26 @@ test('episodeTrackers: Watching titles only, from the database', async () => {
   assert.equal(trackers.size, 0, 'finishing the season leaves Continue watching');
   assert.equal((await progress.episodeTrackers(prisma, [], TODAY)).size, 0);
 });
+
+test('setWatchedThrough (Set episode…): fills in undated episodes, completes on the last, never lowers', async () => {
+  const { prisma, id, run, episodes } = await setup({ tmdbSeasons: seasonsJson([1, 6]) });
+  await run(progress.planSeason, id, 1);
+  const planned = await prisma.viewing.findFirstOrThrow();
+  let result = await run(progress.setWatchedThrough, planned.id, 3);
+  assert.equal(result.viewing.status, 'WATCHING', 'a planned season starts');
+  assert.equal(result.viewing.lastEpisode, 3);
+  assert.deepEqual(await episodes(), [1, 2, 3]);
+  assert.equal(await prisma.episodeWatch.count({ where: { watchedAt: { not: null } } }), 0, 'no invented dates');
+  assert.ok((await prisma.viewing.findFirstOrThrow()).startedAt);
+  await run(progress.markEpisode, id, 1, 4);
+  await assert.rejects(run(progress.setWatchedThrough, planned.id, 2), /already watched episode 4/);
+  await assert.rejects(run(progress.setWatchedThrough, planned.id, 7), /has 6 episodes/);
+  result = await run(progress.setWatchedThrough, planned.id, 4);
+  assert.equal(result.viewing.lastEpisode, 4, 'the same number changes nothing');
+  result = await run(progress.setWatchedThrough, planned.id, 6);
+  assert.equal(result.viewing.status, 'COMPLETED');
+  assert.equal(result.show.status, 'COMPLETED');
+  assert.ok(result.show.lastWatched);
+  assert.equal((await prisma.episodeWatch.findFirstOrThrow({ where: { episodeNumber: 4 } })).watchedAt !== null, true, 'the dated episode keeps its date');
+  await assert.rejects(run(progress.setWatchedThrough, planned.id, 6), /already completed/);
+});

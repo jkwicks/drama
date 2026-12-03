@@ -55,6 +55,14 @@ export async function setEpisodeProgress(viewingId: string, upTo: number): Promi
   });
 }
 
+/** "I've watched up to episode `watched`": fills in missing episodes, completing the season on its last one. */
+export async function setWatchedThrough(viewingId: string, watched: number): Promise<ActionResult<EpisodeResult>> {
+  return write("setWatchedThrough", async (tx) => {
+    progress.validRecordId(viewingId, "viewing ID");
+    return progress.setWatchedThrough(tx, viewingId, watched);
+  });
+}
+
 export async function startViewing(dramaId: string, seasonNumber: number): Promise<ActionResult<ShowState>> {
   return write("startViewing", async (tx) => {
     progress.validRecordId(dramaId, "drama ID");

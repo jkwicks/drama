@@ -1,12 +1,13 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Menu } from "@base-ui/react/menu"
 import { CheckIcon, EllipsisVerticalIcon, GripVerticalIcon } from "lucide-react"
 import type { DraggableAttributes, DraggableSyntheticListeners } from "@dnd-kit/core"
 import { moveDramaToTopOfQueue } from "@/app/actions"
-import { setShowStatus } from "@/app/actions/progress"
+import { setShowStatus, startViewing } from "@/app/actions/progress"
 import { errorMessage, unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
 import { STATUS_LABELS } from "@/lib/labels"
@@ -16,6 +17,7 @@ import { seasonBadges } from "@/lib/progress-rules"
 import type { LibraryDrama } from "@/lib/library-drama"
 import { PosterCard } from "@/components/media/poster-card"
 import { EpisodeTracker } from "@/components/tracking/episode-tracker"
+import { SetEpisodeDialog } from "@/components/tracking/set-episode-dialog"
 import { EditDramaDialog } from "@/components/edit-drama-dialog"
 import { showToast } from "@/components/toast"
 
@@ -52,12 +54,15 @@ function meta(drama: LibraryDrama): string | undefined {
 
 /**
  * A Library card (Phase 4.6): PosterCard with your services, status and like,
- * plus a "⋯" menu (status, move to top of queue, edit / remove). Phase 5
- * adds episode actions. In reorder mode the menu becomes a drag handle.
+ * plus a "⋯" menu: status, then Set episode… (Watching), Start rewatch
+ * (Completed), Move to top of queue (Plan to Watch), History and
+ * Edit / remove (Phase 5.2). Watching cards have "+1 Ep" (Phase 5.1).
+ * In reorder mode the menu becomes a drag handle.
  */
 export function LibraryCard({ drama, dragHandle }: { drama: LibraryDrama; dragHandle?: DragHandle }) {
   const router = useRouter()
   const [editing, setEditing] = React.useState(false)
+  const [settingEpisode, setSettingEpisode] = React.useState(false)
   const [pending, startTransition] = React.useTransition()
   const [status, setStatus] = React.useState(drama.status)
   const [previous, setPrevious] = React.useState(drama.status)
@@ -95,8 +100,20 @@ export function LibraryCard({ drama, dragHandle }: { drama: LibraryDrama; dragHa
               ))}
             </Menu.Group>
             <Menu.Separator className="mx-2 my-1 h-px bg-white/10" />
+            {status === WatchStatus.WATCHING && drama.tracker?.viewingId && (
+              <Menu.Item className={itemClass} onClick={() => setSettingEpisode(true)}>Set episode…</Menu.Item>
+            )}
+            {status === WatchStatus.COMPLETED && (
+              <Menu.Item className={itemClass} onClick={() => run("Couldn’t start a rewatch", async () => {
+                unwrap(await startViewing(drama.id, 1))
+                showToast({ message: `Started a rewatch of “${drama.title}”.` })
+              }, WatchStatus.WATCHING)}>Start rewatch</Menu.Item>
+            )}
             {status === WatchStatus.PLAN_TO_WATCH && (
               <Menu.Item className={itemClass} onClick={() => run("Couldn’t move it", async () => unwrap(await moveDramaToTopOfQueue(drama.id)))}>Move to top of queue</Menu.Item>
+            )}
+            {drama.tmdbId && (
+              <Menu.Item className={itemClass} render={<Link href={`/title/${drama.tmdbId}#history`} />}>History</Menu.Item>
             )}
             <Menu.Item className={itemClass} onClick={() => setEditing(true)}>Edit / remove</Menu.Item>
           </Menu.Popup>
@@ -118,6 +135,7 @@ export function LibraryCard({ drama, dragHandle }: { drama: LibraryDrama; dragHa
         {drama.tracker && status === WatchStatus.WATCHING && !dragHandle && <EpisodeTracker tracker={drama.tracker} title={drama.title} layout="stack" />}
       </PosterCard>
       <EditDramaDialog drama={drama} open={editing} onOpenChange={setEditing} onReplaced={() => router.refresh()} />
+      {drama.tracker && <SetEpisodeDialog tracker={drama.tracker} title={drama.title} open={settingEpisode} onOpenChange={setSettingEpisode} />}
     </>
   )
 }

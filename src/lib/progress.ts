@@ -376,6 +376,33 @@ export async function setEpisodeProgress(tx: Tx, viewingId: string, upTo: number
   return { viewing: await progressOf(tx, viewingId), show: await recomputeDrama(tx, viewing.dramaId) };
 }
 
+/**
+ * The card menu's "Set episode…" (Phase 5.2): "I've watched up to episode
+ * `watched`". Records the missing episodes 1…watched with no date, starts a
+ * planned viewing, and completes the viewing when `watched` is its last
+ * episode. It never removes episodes: lowering is refused (use Undo or History).
+ */
+export async function setWatchedThrough(tx: Tx, viewingId: string, watched: number): Promise<EpisodeResult> {
+  validEpisodeNumber(watched);
+  const { viewing } = await viewingWithDrama(tx, viewingId);
+  if (!isOpenStatus(viewing.status)) throw new ActionError(`Season ${viewing.seasonNumber} is already ${SEASON_LABEL[viewing.status]}.`);
+  if (viewing.episodeCount !== null && watched > viewing.episodeCount) throw new ActionError(`Season ${viewing.seasonNumber} has ${viewing.episodeCount} episodes.`);
+  const highest = nextEpisodeNumber(viewing.episodes.map((e) => e.episodeNumber)) - 1;
+  if (highest > watched) throw new ActionError(`You’ve already watched episode ${highest}. Use Undo, or remove episodes from the title’s History.`);
+  const have = new Set(viewing.episodes.map((e) => e.episodeNumber));
+  const missing = Array.from({ length: watched }, (_, i) => i + 1).filter((n) => !have.has(n));
+  if (missing.length) await tx.episodeWatch.createMany({ data: missing.map((episodeNumber) => ({ viewingId, episodeNumber, watchedAt: null })) });
+  const done = viewing.episodeCount !== null && watched >= viewing.episodeCount;
+  if (done || viewing.status === "PLAN_TO_WATCH") {
+    await tx.viewing.update({ where: { id: viewingId }, data: {
+      status: done ? "COMPLETED" : "WATCHING",
+      startedAt: viewing.startedAt ?? todayDateOnly(),
+      ...(done && { finishedAt: todayDateOnly() }),
+    } });
+  }
+  return { viewing: await progressOf(tx, viewingId), show: await recomputeDrama(tx, viewing.dramaId) };
+}
+
 // ─── Show status (the card dropdown) ────────────────────────────────────────
 
 export interface ShowStatusOptions {
