@@ -17,7 +17,9 @@ import { SeasonCards } from "@/components/title/season-cards"
 import { CastRow } from "@/components/title/cast-row"
 import { SimilarRail } from "@/components/title/similar-rail"
 import { countryName } from "@/lib/regions"
-import { seasonStatesFromViewings } from "@/lib/progress-rules"
+import { trackerFor } from "@/lib/progress-rules"
+import { localDateString } from "@/lib/date"
+import { EpisodeTracker } from "@/components/tracking/episode-tracker"
 import { ExternalLinks } from "@/components/person/external-links"
 
 function parseId(raw: string): number | null {
@@ -39,7 +41,13 @@ function loadLibrary(tmdbId: number) {
     where: { tmdbId, removedAt: null },
     include: {
       credits: { include: { person: true }, orderBy: { order: "asc" } },
-      viewings: { select: { id: true, seasonNumber: true, status: true, createdAt: true } },
+      viewings: {
+        select: {
+          id: true, seasonNumber: true, status: true, createdAt: true, isRewatch: true, episodeCount: true,
+          startedAt: true, finishedAt: true, datesApproximate: true,
+          episodes: { select: { episodeNumber: true, watchedAt: true }, orderBy: { episodeNumber: "asc" } },
+        },
+      },
     },
   })
 }
@@ -119,6 +127,10 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
     character: credit.character, order: credit.order, episodeCount: credit.episodeCount,
   }))
   const cast = libraryCast.length ? libraryCast : details?.cast ?? []
+  // The season in progress, or the next one to watch (Phase 5.3). None for a dropped show.
+  const tracker = library && library.status !== "DROPPED"
+    ? trackerFor(library.id, library.viewings, parseTmdbSeasons(library.tmdbSeasons), localDateString(), true)
+    : null
 
   const sections = [
     { id: "overview", label: "Overview" },
@@ -134,6 +146,12 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
         <ActionBar className="mt-2"
           title={{ tmdbId, title: hero.title, originalTitle: hero.originalTitle, posterPath: hero.posterPath, releaseYear: hero.releaseYear, country: hero.country as "KR" | "CN" | "OTHER" }}
           library={library ? { id: library.id, status: library.status, liked: library.liked, rating: library.rating } : null} />
+        {tracker && (
+          <div className="flex max-w-md flex-col gap-1 rounded-xl bg-surface-1/80 p-3 ring-1 ring-white/8 backdrop-blur-md">
+            <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{library?.status === "WATCHING" ? "Watching" : "Up next"}</p>
+            <EpisodeTracker tracker={tracker} title={hero.title} />
+          </div>
+        )}
       </TitleHero>
 
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-10 px-(--gutter) pt-6 pb-10">
@@ -163,7 +181,7 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
 
         <Section id="seasons" title="Seasons">
           <SeasonCards seasons={seasons} fallbackPoster={hero.posterPath} title={hero.title}
-            library={library ? { dramaId: library.id, states: seasonStatesFromViewings(library.viewings) } : null} />
+            library={library ? { dramaId: library.id, viewings: library.viewings } : null} />
         </Section>
 
         <Section id="cast" title="Cast" hideTitle>

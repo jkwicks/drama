@@ -1,17 +1,29 @@
 import type { TitleSeason } from "@/lib/title-details"
-import type { SeasonState } from "@/lib/progress-rules"
+import { byNewest, nextEpisodeNumber, type TrackedViewing } from "@/lib/progress-rules"
 import { PosterArt } from "@/components/media/poster-card"
-import { SeasonStatus } from "@/components/title/season-status"
+import { SeasonStatus, type SeasonProgress } from "@/components/title/season-status"
+
+/** A season's latest viewing (rule 2), as the season card shows it. */
+function progressOf(viewings: readonly (TrackedViewing & { isRewatch: boolean })[], seasonNumber: number, episodeCount: number | null): SeasonProgress {
+  const latest = viewings.filter(v => v.seasonNumber === seasonNumber).sort(byNewest)[0]
+  if (!latest) return { status: null, lastEpisode: 0, episodeCount, isRewatch: false }
+  return {
+    status: latest.status,
+    lastEpisode: nextEpisodeNumber(latest.episodes.map(e => e.episodeNumber)) - 1,
+    episodeCount: latest.episodeCount ?? episodeCount,
+    isRewatch: latest.isRewatch,
+  }
+}
 
 /**
  * Season cards: poster, episode count and air year (Phase 4.3). For library
- * titles each has its status menu (from the old details pop-up); Phase 5 adds progress and actions.
+ * titles each shows its status and progress, with season actions (Phase 5.3).
  */
 export function SeasonCards({ seasons, fallbackPoster, title, library }: {
   seasons: TitleSeason[]
   fallbackPoster: string | null
   title: string
-  library?: { dramaId: string; states: Record<number, SeasonState> } | null
+  library?: { dramaId: string; viewings: (TrackedViewing & { isRewatch: boolean })[] } | null
 }) {
   if (!seasons.length) return <p className="text-sm text-muted-foreground">TMDB lists no seasons for this show yet.</p>
   return (
@@ -27,7 +39,8 @@ export function SeasonCards({ seasons, fallbackPoster, title, library }: {
               {season.episodeCount ? `${season.episodeCount} episodes` : "Episodes not announced"}{season.airYear ? `, ${season.airYear}` : ""}
             </span>
           </div>
-          {library && <SeasonStatus dramaId={library.dramaId} seasonNumber={season.seasonNumber} name={season.name} current={library.states[season.seasonNumber] ?? null} />}
+          {library && <SeasonStatus dramaId={library.dramaId} seasonNumber={season.seasonNumber} name={season.name}
+            progress={progressOf(library.viewings, season.seasonNumber, season.episodeCount)} />}
         </li>
       ))}
     </ul>
