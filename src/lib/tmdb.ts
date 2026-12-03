@@ -1,6 +1,6 @@
 import axios from "axios";
 import { getStreamingPreferences } from "@/lib/streaming-preferences";
-import { tmdbApiKey } from "@/lib/env";
+import { tmdbApiBaseUrl, tmdbApiKey } from "@/lib/env";
 import { createTmdbRequester } from "@/lib/tmdb-request";
 import { seasonsFromTmdb, type TmdbSeasonEntry } from "@/lib/tmdb-seasons";
 import { originCountryFrom, serializeAltTitles } from "@/lib/titles";
@@ -18,7 +18,8 @@ if (faultRate > 0) console.warn(`TMDB_FAULT_RATE=${faultRate}: failing that shar
 // 8-requests-at-once limit (see tmdb-request.ts). The timeout is per attempt.
 export const tmdb = axios.create({
   timeout: 10000,
-  baseURL: "https://api.themoviedb.org/3",
+  // TMDB_API_BASE_URL points the end-to-end tests at a fake TMDB (see env.ts).
+  baseURL: tmdbApiBaseUrl(),
   params: {
     api_key: TMDB_API_KEY,
   },

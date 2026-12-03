@@ -42,6 +42,25 @@ export function tmdbApiKey(env: Env = process.env): string {
   return key;
 }
 
+export const TMDB_API_BASE_URL = "https://api.themoviedb.org/3";
+
+/**
+ * TMDB's API base URL. `TMDB_API_BASE_URL` overrides it for the end-to-end
+ * tests' fake TMDB (Phase 6.6). Only https, or http to this machine, is
+ * accepted, so a typo can't send the API key somewhere in the clear.
+ */
+export function tmdbApiBaseUrl(env: Env = process.env): string {
+  const raw = env.TMDB_API_BASE_URL?.trim();
+  if (!raw) return TMDB_API_BASE_URL;
+  let url: URL;
+  try { url = new URL(raw); } catch { throw new ConfigError(`TMDB_API_BASE_URL must be a URL (got "${raw}").`); }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && local)) {
+    throw new ConfigError(`TMDB_API_BASE_URL must use https, or http to localhost (got "${raw}").`);
+  }
+  return raw.replace(/\/+$/, "");
+}
+
 /**
  * Every configuration problem at once, for the startup check.
  * `fileExists` is passed in by the caller (server only) to confirm the database file exists.
@@ -57,10 +76,12 @@ export function configProblems(env: Env = process.env, fileExists?: (path: strin
       problems.push(`The database file ${file} does not exist. Check DATABASE_URL, or restore a backup (see README). A new empty library is never created automatically.`);
     }
   }
-  try {
-    tmdbApiKey(env);
-  } catch (error) {
-    problems.push((error as Error).message);
+  for (const check of [tmdbApiKey, tmdbApiBaseUrl]) {
+    try {
+      check(env);
+    } catch (error) {
+      problems.push((error as Error).message);
+    }
   }
   return problems;
 }

@@ -9,7 +9,7 @@ function load(file, env) {
   vm.runInNewContext(ts.transpileModule(readFileSync(file, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText, {
-    exports, require(name) { throw new Error(`Unexpected dependency: ${name}`); }, process: { env },
+    exports, require(name) { throw new Error(`Unexpected dependency: ${name}`); }, process: { env }, URL,
   }, { filename: file });
   return exports;
 }
@@ -56,4 +56,15 @@ test('every problem is reported at once', () => {
     assert.match(error.message, /TMDB_API_KEY/);
     return true;
   });
+});
+
+test('TMDB_API_BASE_URL: defaults to TMDB; overrides only to https or a local http server (Phase 6.6)', () => {
+  assert.equal(env.tmdbApiBaseUrl({}), 'https://api.themoviedb.org/3');
+  assert.equal(env.tmdbApiBaseUrl({ TMDB_API_BASE_URL: 'http://127.0.0.1:4010/3/' }), 'http://127.0.0.1:4010/3');
+  assert.equal(env.tmdbApiBaseUrl({ TMDB_API_BASE_URL: 'http://localhost:4010/3' }), 'http://localhost:4010/3');
+  assert.equal(env.tmdbApiBaseUrl({ TMDB_API_BASE_URL: 'https://tmdb.example/3' }), 'https://tmdb.example/3');
+  assert.throws(() => env.tmdbApiBaseUrl({ TMDB_API_BASE_URL: 'http://192.168.1.5/3' }), /https, or http to localhost/);
+  assert.throws(() => env.tmdbApiBaseUrl({ TMDB_API_BASE_URL: 'not a url' }), /must be a URL/);
+  const problems = env.configProblems({ DATABASE_URL: 'file:/x.db', TMDB_API_KEY: 'k', TMDB_API_BASE_URL: 'ftp://x' });
+  assert.equal(problems.length, 1);
 });

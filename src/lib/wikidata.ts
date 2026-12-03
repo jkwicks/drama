@@ -54,6 +54,8 @@ export function asianWikiUrl(id: string): string {
 
 /** One Wikidata request (8 s timeout). Throws on failure, so callers keep what they have. */
 export async function fetchLinks(kind: LinkKind, tmdbId: number, fetchImpl: typeof fetch = fetch): Promise<ExternalLinks> {
+  // The end-to-end tests (Phase 6.6) make no requests outside this machine.
+  if (process.env.WIKIDATA_DISABLED === "1") return NO_LINKS;
   const url = new URL(WIKIDATA_SPARQL);
   url.searchParams.set("query", linksQuery(kind, tmdbId));
   url.searchParams.set("format", "json");

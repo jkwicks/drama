@@ -26,7 +26,9 @@ export function LibraryTools() {
       <fieldset disabled={busy} className="flex flex-col gap-3">
         <Button onClick={() => void run(async () => {
           const url = URL.createObjectURL(new Blob([unwrap(await exportLibrary())], { type: "application/json" }))
-          const link = document.createElement("a"); link.href = url; link.download = `drama-library-${new Date().toISOString().slice(0,10)}.json`; link.click(); URL.revokeObjectURL(url)
+          const link = document.createElement("a"); link.href = url; link.download = `drama-library-${new Date().toISOString().slice(0,10)}.json`
+          // Revoking straight after click() can cancel the download (Safari, and Chromium in tests).
+          document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000)
         })}>Export library</Button>
         <label className="text-sm">Choose backup<input type="file" accept=".json,application/json" className="block min-h-11 w-full" onChange={e => void run(async () => { const file = e.target.files?.[0]; if (!file) return; if (file.size > 10_000_000) throw new ActionError("The backup is larger than 10 MB."); setBackup(await file.text()) })} /></label>
         <label className="text-sm">Duplicates<select className="ml-2 min-h-11 rounded bg-muted px-2" value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="skip">Skip existing titles</option><option value="replace">Replace existing titles</option></select></label>
