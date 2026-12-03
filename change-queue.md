@@ -1,3 +1,5 @@
+> **Historical (December 2026).** This queue is superseded by the v2 plan in [`docs/plans/v2/`](docs/plans/v2/README.md). It is kept as a record of the October 2026 work. Its open item 22 (episode progress) was delivered by v2 Phases 3 and 5.
+
 Issue 6# Change queue
 
 Ordered by data integrity, functional reliability, accessibility, then product and visual improvements. Based on the source review of 4 October 2026. Remaining open items completed on 5 October 2026. Validation: 28 regression checks, ESLint, TypeScript, Prisma validation, SQLite migration/data-preservation checks a production Webpack build and production HTTP smoke checks for Library/Browse/Upcoming. All 325 existing drama records were verified unchanged after migration. A pre-migration SQLite backup is saved at `.run/drama-before-recovery-2026-10-05.db`. Physical touch gestures have not been tested on a device.

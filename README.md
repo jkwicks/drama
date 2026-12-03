@@ -18,8 +18,9 @@ Obtain an API key from your TMDB account settings. The key remains on the server
 Configuration is checked when the server starts (`src/lib/env.ts`, run from `src/instrumentation.ts`). The server prints the problem and exits instead of starting if:
 
 - `DATABASE_URL` is missing, isn't a `file:` URL, or (in production) isn't an absolute path;
-- the database file doesn't exist; or
-- `TMDB_API_KEY` is missing.
+- the database file doesn't exist;
+- `TMDB_API_KEY` is missing; or
+- `TMDB_API_BASE_URL` is set to anything but an https URL or a local http one. Leave it unset: only the end-to-end tests use it, for their fake TMDB.
 
 A missing database file is never created: an empty new library would hide the real one.
 
@@ -71,13 +72,18 @@ The plist templates live in `scripts/launchd/`. `install.sh` fills in this folde
 - **Actor pages** show their details, the shows of theirs in your library, and their other TV (talk and variety shows and one- or two-episode appearances are behind "Show all"). "Show in my library" filters the Library to their shows.
 - **Browse** has a row of your services, origin chips (Korean, Mainland China, Taiwan, Hong Kong), All formats and offer type, and a Filters drawer (genre, years, minimum TMDB score, "Not on my services", "Hide titles in my library"). Everything is in the URL, so a view can be bookmarked and Back returns to it. "Load more" adds the next page. Search results can only be filtered within each page TMDB returns.
 - **Library** has status tabs, a row of services (counted from each title's stored availability), origin chips, sort and search, all in the URL. To reorder Plan to Watch, choose the Plan to Watch tab and tap Reorder (it says when it isn't available). Focus a handle, press Space, move with arrows, then Space to drop or Escape to cancel. Each card's menu changes its status, moves it to the top of the queue, or opens Edit / remove. The Library's "⋯" menu has "Add titles you've watched" (backfill).
-- **Search** finds titles in your library (by title, original title or other titles) and on TMDB, with quick Watchlist, Watched and Watched-and-liked buttons.
+- **Search** finds titles in your library (by title, original title or other titles) and on TMDB, with quick Watchlist, Watching and Watched buttons.
 - **Settings** › My services picks your services. Advanced has the watch region (default Australia), Backup & recovery and Refresh library. About has the TMDB and JustWatch credits.
 - **Viki and iQIYI** have no Australian data on TMDB, so their US listings stand in. They're in the default services (a saved selection isn't changed, so tick them in Settings if needed) and show with a small "US" marker; title pages list them under "Probably available (US listing)". Viki licenses shows region by region, so a US listing means probably, not certainly.
 - Adding never changes a title you already track: you see "Already in your library (…)" and nothing is written. Adding a removed title restores it, keeping its rating, like and completion date.
 - Every season you watch is recorded as a viewing, and a rewatch is a new viewing, so earlier ones are kept. Edit / remove changes the latest completion date. Dates carried over from before this history existed, and month/year backfill dates, are marked approximate.
 - When a change fails, the message says why (for example, a TMDB outage) and offers Retry.
-- **Background refresh:** opening Home or the Library also refreshes, after the page has loaded, up to 10 Watching shows whose airing data is over 12 hours old, then up to 20 titles that need catching up (another region, no cast yet, or no Viki/iQIYI US listing yet). It runs at most once every 10 minutes. Refresh all titles does the whole library at once.
+- **Background refresh:** opening Home or the Library also refreshes, after the page has loaded:
+  - up to 10 Watching shows whose airing data is over 12 hours old;
+  - then up to 20 titles that need catching up (another region, no cast yet, or no Viki/iQIYI US listing yet);
+  - then up to 10 titles last refreshed over 30 days ago, removed ones included, so TMDB data stays inside TMDB's 6-month limit.
+
+  It runs at most once every 10 minutes, and also clears out cached actor pages over 6 months old. Refresh all titles does the whole library at once.
 
 ## Backup and recovery
 
@@ -116,8 +122,14 @@ Before applying migrations to an existing library, back up the database. The rec
 ## Maintenance and verification
 
 ```sh
-npm run verify   # tests, lint, tsc, prisma validate, production build
+npm run verify        # tests, lint, tsc, prisma validate, production build
+npm run e2e           # build into .next-e2e, then the Playwright journeys (phone and desktop)
+npm run data:review   # read-only: TMDB data age, cache sizes, newest backup
 ```
+
+`npm run e2e` uses a temporary database and a fake TMDB on this machine; it never opens `dev.db` or calls TMDB. `npm run e2e:run` reruns the journeys without rebuilding. The first run on a new machine needs `npx playwright install chromium`.
+
+`npm run data:review` reads the library in `DATABASE_URL` (or `-- --db /path/to/copy.db`) and exits with code 1 when something needs action. Run it at each data review (see [`docs/data-sources-and-terms.md`](docs/data-sources-and-terms.md)).
 
 `verify` builds into `.next-verify` (via `NEXT_DIST_DIR`), so it never overwrites the `.next` build the running service uses. `npm run build -- --webpack` is also supported.
 
