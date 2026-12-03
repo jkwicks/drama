@@ -14,6 +14,7 @@ import { TitleMenu } from "@/components/title/title-menu"
 import { SectionTabs } from "@/components/title/section-tabs"
 import { WhereToWatch, WhereToWatchSkeleton } from "@/components/title/where-to-watch"
 import { SeasonCards } from "@/components/title/season-cards"
+import { History } from "@/components/title/history"
 import { CastRow } from "@/components/title/cast-row"
 import { SimilarRail } from "@/components/title/similar-rail"
 import { countryName } from "@/lib/regions"
@@ -71,7 +72,8 @@ function Section({ id, title, children, hideTitle = false }: { id: string; title
 
 /**
  * A title's own page (Phase 4.3), replacing the details pop-up: hero,
- * tracking buttons, then Overview, Where to watch, Seasons, Cast and Similar.
+ * tracking buttons, then Overview, Where to watch, Seasons, History (library
+ * titles, Phase 5.4), Cast and Similar.
  * Availability and Similar stream in behind their own Suspense boundaries;
  * if TMDB's details fail, a library title still shows what is stored.
  */
@@ -136,6 +138,7 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
     { id: "overview", label: "Overview" },
     { id: "watch", label: "Where to watch" },
     { id: "seasons", label: "Seasons" },
+    ...(library ? [{ id: "history", label: "History" }] : []),
     { id: "cast", label: "Cast" },
     { id: "similar", label: "Similar" },
   ]
@@ -183,6 +186,12 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
           <SeasonCards seasons={seasons} fallbackPoster={hero.posterPath} title={hero.title}
             library={library ? { dramaId: library.id, viewings: library.viewings } : null} />
         </Section>
+
+        {library && (
+          <Section id="history" title="History">
+            <History dramaId={library.id} title={hero.title} viewings={library.viewings} />
+          </Section>
+        )}
 
         <Section id="cast" title="Cast" hideTitle>
           <CastRow cast={cast} />

@@ -9,6 +9,14 @@ import { cn } from "@/lib/utils"
  */
 export function SectionTabs({ sections }: { sections: { id: string; label: string }[] }) {
   const [active, setActive] = React.useState(sections[0]?.id)
+  // A link such as /title/1#history (the card menu's History) arrives before
+  // the page has streamed in, so the browser's own jump misses: scroll once mounted.
+  React.useEffect(() => {
+    const id = decodeURIComponent(window.location.hash.slice(1))
+    if (!sections.some(s => s.id === id)) return
+    const frame = requestAnimationFrame(() => { document.getElementById(id)?.scrollIntoView(); setActive(id) })
+    return () => cancelAnimationFrame(frame)
+  }, [sections])
   React.useEffect(() => {
     const visible = new Map<string, number>()
     const observer = new IntersectionObserver(entries => {

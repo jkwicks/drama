@@ -68,3 +68,27 @@ export function watchingUpdatedLabel(
 export function formatAirDay(date: Date): string {
   return date.toLocaleDateString(DATE_LOCALE, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 }
+
+/**
+ * A viewing's dates for the History section (Phase 5.4), from date-only
+ * values: "3 Jan – 2 Feb 2026", "3 Dec 2025 – 2 Feb 2026", "Started 3 Jan
+ * 2026", "Finished 2 Feb 2026". Approximate dates show only month and year
+ * ("~Mar 2024"). Null when neither date is known.
+ */
+export function formatViewingDates(startedAt: Date | null, finishedAt: Date | null, approximate = false): string | null {
+  const full = (d: Date) => formatDateOnly(d);
+  if (approximate) {
+    const month = (d: Date) => `~${formatDateOnly(d, { month: "short", year: "numeric" })}`;
+    if (startedAt && finishedAt && month(startedAt) !== month(finishedAt)) return `${month(startedAt)} – ${month(finishedAt)}`;
+    const only = finishedAt ?? startedAt;
+    return only ? month(only) : null;
+  }
+  if (startedAt && finishedAt) {
+    if (startedAt.getTime() === finishedAt.getTime()) return full(finishedAt);
+    const sameYear = startedAt.getUTCFullYear() === finishedAt.getUTCFullYear();
+    return `${sameYear ? formatDateOnly(startedAt, { day: "numeric", month: "short" }) : full(startedAt)} – ${full(finishedAt)}`;
+  }
+  if (startedAt) return `Started ${full(startedAt)}`;
+  if (finishedAt) return `Finished ${full(finishedAt)}`;
+  return null;
+}

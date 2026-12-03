@@ -2,7 +2,7 @@
 import * as React from "react"
 import type { Drama } from "@/generated/prisma/client"
 import type { DramaSuggestion } from "@/lib/tmdb"
-import { moveDramaToTopOfQueue, removeDrama, restoreDrama, setCompletionDate, replaceDramaMatch } from "@/app/actions"
+import { moveDramaToTopOfQueue, removeDrama, restoreDrama, replaceDramaMatch } from "@/app/actions"
 import { ActionError, errorMessage, unwrap } from "@/lib/action-result"
 import { showToast } from "@/components/toast"
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 type EditableDrama = Pick<Drama, "id" | "title" | "status" | "lastWatched">
 
 /**
- * Queue priority, completion date, replace match and Remove. Renders its own
+ * Queue priority, replace match and Remove. Dates are edited in the title
+ * page's History section (Phase 5.4). Renders its own
  * "Edit / remove" button unless `open` is controlled (the title page's hero
  * menu). `onReplaced` gets the new TMDB ID after Replace match.
  */
@@ -28,7 +29,6 @@ export function EditDramaDialog({ drama, open: controlledOpen, onOpenChange, sho
   const controlled = controlledOpen !== undefined
   const open = controlled ? controlledOpen : uncontrolledOpen
   const setOpen = (next: boolean) => { if (!controlled) setUncontrolledOpen(next); onOpenChange?.(next) }
-  const [date, setDate] = React.useState(drama.lastWatched?.toISOString().slice(0, 10) ?? "")
   const [query, setQuery] = React.useState("")
   const [results, setResults] = React.useState<DramaSuggestion[]>([])
   const [busy, setBusy] = React.useState(false)
@@ -51,8 +51,6 @@ export function EditDramaDialog({ drama, open: controlledOpen, onOpenChange, sho
           </label>
           <Button disabled={!topOfQueue} onClick={() => void run(async () => { unwrap(await moveDramaToTopOfQueue(drama.id)); setTopOfQueue(false); setMessage("Moved to top of queue.") })}>Save queue priority</Button>
         </>}
-        <label className="text-sm">Completion date<Input type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
-        <Button onClick={() => void run(async () => { unwrap(await setCompletionDate(drama.id, date || null)); setMessage("Completion date saved.") })}>Save date</Button>
         <label className="text-sm">Find the correct TMDB match<Input value={query} onChange={e => setQuery(e.target.value)} /></label>
         <p className="text-sm text-muted-foreground">Replacing the match keeps your rating, like, status and watch history. Airing data resets for the new show.</p>
         <Button disabled={!query.trim()} onClick={() => void run(async () => { const res = await fetch(`/api/tmdb/search?q=${encodeURIComponent(query)}`); if (!res.ok) throw new ActionError("Couldn’t search TMDB. Please retry."); const data = await res.json(); setResults(data.results ?? data.suggestions ?? []); setMessage("Choose a match to replace this title.") })}>Search matches</Button>

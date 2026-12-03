@@ -48,3 +48,25 @@ test('Today is the local calendar date, stored as UTC midnight', () => {
   }`);
   assert.deepEqual(result, { today: '2026-12-03T00:00:00.000Z', local: '2026-12-03' });
 });
+
+test('formatViewingDates: ranges, open viewings and approximate dates', () => {
+  const out = inZone('Australia/Sydney', (date) => {
+    const d = (iso) => new Date(`${iso}T00:00:00.000Z`);
+    const f = date.formatViewingDates;
+    return [
+      f(d('2026-01-03'), d('2026-02-02')),
+      f(d('2025-12-03'), d('2026-02-02')),
+      f(d('2026-02-02'), d('2026-02-02')),
+      f(d('2026-01-03'), null),
+      f(null, d('2026-02-02')),
+      f(null, null),
+      f(null, d('2024-03-01'), true),
+      f(d('2024-01-01'), d('2024-03-01'), true),
+      f(d('2024-03-01'), d('2024-03-20'), true),
+    ];
+  });
+  assert.deepEqual(out, [
+    '3 Jan – 2 Feb 2026', '3 Dec 2025 – 2 Feb 2026', '2 Feb 2026', 'Started 3 Jan 2026', 'Finished 2 Feb 2026', null,
+    '~Mar 2024', '~Jan 2024 – ~Mar 2024', '~Mar 2024',
+  ]);
+});
