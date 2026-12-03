@@ -154,7 +154,7 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
 
   return (
     <article className="flex flex-col">
-      <TitleHero data={hero} menu={library ? <TitleMenu drama={{ id: library.id, title: library.title, status: library.status, lastWatched: library.lastWatched }} /> : undefined}>
+      <TitleHero data={hero} menu={library ? <TitleMenu drama={{ id: library.id, title: library.title, status: library.status, tmdbId: library.tmdbId, originalTitle: library.originalTitle, posterPath: library.posterPath, releaseYear: library.releaseYear, country: library.country, originCountry: library.originCountry, overview: library.overview }} /> : undefined}>
         <ActionBar className="mt-2" watchingChoice={watchingChoice}
           title={{ tmdbId, title: hero.title, originalTitle: hero.originalTitle, posterPath: hero.posterPath, releaseYear: hero.releaseYear, country: hero.country as "KR" | "CN" | "OTHER" }}
           library={library ? { id: library.id, status: library.status, liked: library.liked, rating: library.rating } : null} />

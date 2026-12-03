@@ -6,14 +6,13 @@ import { Menu } from "@base-ui/react/menu"
 import { EllipsisIcon } from "lucide-react"
 import { removeDrama, restoreDrama } from "@/app/actions"
 import { errorMessage, unwrap } from "@/lib/action-result"
-import type { WatchStatus } from "@/generated/prisma/enums"
 import { EditDramaDialog } from "@/components/edit-drama-dialog"
 import { showToast } from "@/components/toast"
 
 const itemClass = "flex min-h-11 cursor-default items-center rounded-lg px-3 text-sm outline-none select-none data-highlighted:bg-surface-3"
 
 /** The hero's "⋯" menu for library titles: Edit / replace match, and Remove with Undo (Phase 4.3). */
-export function TitleMenu({ drama }: { drama: { id: string; title: string; status: WatchStatus; lastWatched: Date | null } }) {
+export function TitleMenu({ drama }: { drama: React.ComponentProps<typeof EditDramaDialog>["drama"] }) {
   const router = useRouter()
   const [editing, setEditing] = React.useState(false)
 
