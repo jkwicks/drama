@@ -5,7 +5,7 @@ import { useMutationFeedback } from "@/components/mutation-feedback"
 import Image from "next/image"
 import { CalendarIcon, CheckIcon, ClapperboardIcon, Loader2Icon } from "lucide-react"
 
-import { addDramaFromTmdb } from "@/app/actions"
+import { addDramaFromTmdb } from "@/app/actions/library"
 import { unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
 import type { DiscoverItem } from "@/lib/discover"

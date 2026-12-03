@@ -3,7 +3,7 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import { BookmarkIcon, CheckIcon, HeartIcon, PlayIcon } from "lucide-react"
-import { addDramaFromTmdb, setDramaLiked, setDramaRating, type AddOptions } from "@/app/actions"
+import { addDramaFromTmdb, setDramaLiked, setDramaRating, type AddOptions } from "@/app/actions/library"
 import { setShowStatus, startViewing } from "@/app/actions/progress"
 import type { SeasonChoice } from "@/app/actions/seasons"
 import { unwrap, type ActionResult } from "@/lib/action-result"

@@ -1,6 +1,6 @@
 "use client"
 import * as React from "react"
-import { refreshLibrary, getRefreshTitles } from "@/app/actions"
+import { refreshLibrary, getRefreshTitles } from "@/app/actions/sync"
 import { errorMessage, unwrap } from "@/lib/action-result"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { addDrama, clientFor, createTestDatabase, importSource, loadWithDependencies } from './support/real-db.mjs';
+import { loadActions } from './support/actions.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const { migrateHistory, hasBackupFromToday } = await importSource('scripts/migrate-history.ts');
@@ -97,7 +98,7 @@ test('a version 1 backup imports to the same result as the migration', async () 
   await migrateHistory(migrated.prisma, { dryRun: false });
 
   const { prisma } = await createTestDatabase();
-  const actions = loadWithDependencies('src/app/actions.ts', {
+  const actions = loadActions(loadWithDependencies, {
     'next/headers': {}, 'next/cache': { revalidatePath() {} }, '@/lib/streaming-preferences': {}, '@/lib/queue': {},
     '@/lib/prisma': { prisma }, '@/lib/library-sync': {}, '@/lib/tmdb': {}, '@/lib/watch-providers': {},
     '@/lib/tmdb-seasons': await importSource('src/lib/tmdb-seasons.ts'), '@/lib/date': await importSource('src/lib/date.ts'),

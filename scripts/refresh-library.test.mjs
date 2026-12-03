@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { loadActions } from './support/actions.mjs';
 
 // Execute the real TypeScript modules with isolated HTTP/database dependencies.
 // No live TMDB calls or writes to the user's database.
@@ -86,7 +87,7 @@ async function scenario(failure, status = 'PLAN_TO_WATCH', failDatabase = false,
     '@/lib/prisma': { prisma }, '@/lib/tmdb': tmdb, '@/generated/prisma/enums': enums,
     '@/lib/watch-providers': { serializeWatchProviders: JSON.stringify }, '@/lib/tmdb-seasons': load('src/lib/tmdb-seasons.ts', {}), '@/lib/stand-ins': load('src/lib/stand-ins.ts', {}), '@/lib/titles': load('src/lib/titles.ts', {}),
   });
-  const actions = load('src/app/actions.ts', {
+  const actions = loadActions(load, {
     'next/headers': { cookies: async () => ({ get: () => undefined }) },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
     'next/cache': { revalidatePath: () => { revalidated = true; } },

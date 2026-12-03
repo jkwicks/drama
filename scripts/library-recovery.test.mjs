@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import Database from 'better-sqlite3';
 import { createTestDatabase, importSource, loadWithDependencies } from './support/real-db.mjs';
+import { loadActions } from './support/actions.mjs';
 
 // Phase 3: these run against real, migrated SQLite databases through the
 // real Prisma client (see scripts/support/real-db.mjs).
@@ -42,7 +43,7 @@ async function setup() {
     '@/lib/watched-seasons': seasonHelpers, '@/generated/prisma/enums': { WatchStatus: statuses },
     '@/lib/action-result': actionResult, '@/lib/progress': progress, '@/lib/backup-viewings': backupViewings,
   };
-  const raw = loadWithDependencies('src/app/actions.ts', dependencies, { console: { ...console, error() {}, warn() {} } });
+  const raw = loadActions(loadWithDependencies, dependencies, { console: { ...console, error() {}, warn() {} } });
   // Successful calls resolve to their data; failures reject with the user-facing message.
   const actions = Object.fromEntries(Object.entries(raw).map(([name, action]) => [name, async (...args) => {
     const result = await action(...args);

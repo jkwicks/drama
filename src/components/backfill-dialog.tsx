@@ -8,7 +8,7 @@ import {
   Loader2Icon,
 } from "lucide-react"
 
-import { bulkCommitBackfill } from "@/app/actions"
+import { bulkCommitBackfill } from "@/app/actions/library"
 import { errorMessage, unwrap } from "@/lib/action-result"
 import { COUNTRY_LABELS } from "@/lib/labels"
 import { searchBackfillCandidates, type BackfillCandidate as SearchResult } from "@/app/actions/matches"

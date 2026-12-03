@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { loadActions } from './support/actions.mjs';
 
 function load(file, dependencies, globals = {}) {
   const exports = {};
@@ -27,7 +28,7 @@ const actionResult = load('src/lib/action-result.ts', {});
 const date = load('src/lib/date.ts', {});
 const rejected = async call => { const result = await call(); assert.equal(result.ok, false, 'expected { ok: false }'); return result.error; };
 function actions(drama, enrichment = async s => ({ ...s, watchProviders: [] })) {
-  return load('src/app/actions.ts', {
+  return loadActions(load, {
     'next/cache': { revalidatePath() {} }, 'next/headers': {},
     '@/lib/streaming-preferences': streaming,
     '@/lib/queue': {}, '@/lib/prisma': { prisma: { drama } },

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { loadActions } from './support/actions.mjs';
 
 // Execute the real TypeScript modules with isolated HTTP/database dependencies.
 // No live TMDB calls or writes to the user's database.
@@ -28,7 +29,7 @@ function load(file, dependencies) {
 test('Backfill reports entry IDs independently, continues after failure, and retries failed entries', async () => {
   let fail = true;
   const writes = [];
-  const actions = load('src/app/actions.ts', {
+  const actions = loadActions(load, {
     'next/headers': { cookies: async () => ({ get: () => undefined }) },
     '@/lib/streaming-preferences': { getStreamingPreferences: async () => ({ region: 'US', providerIds: [8] }) },
     'next/cache': { revalidatePath() {} },
