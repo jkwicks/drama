@@ -7,6 +7,8 @@ export interface TitleSeason {
   name: string;
   episodeCount: number | null;
   airYear: number | null;
+  /** "YYYY-MM-DD", or null when not announced. */
+  airDate: string | null;
   posterPath: string | null;
 }
 
@@ -94,6 +96,7 @@ export const getTitleDetails = cache(async (tmdbId: number): Promise<TitleDetail
         // Announced seasons often report 0 episodes: unknown, not zero.
         episodeCount: s.episode_count || null,
         airYear: s.air_date ? Number(s.air_date.slice(0, 4)) : null,
+        airDate: s.air_date && /^\d{4}-\d{2}-\d{2}$/.test(s.air_date) ? s.air_date : null,
         posterPath: s.poster_path ?? null,
       })),
     cast: creditsFromTmdb(data.aggregate_credits?.cast, 30),

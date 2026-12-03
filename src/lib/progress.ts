@@ -13,7 +13,7 @@
  */
 import type { Prisma } from "../generated/prisma/client.ts";
 import { ActionError } from "./action-result.ts";
-import { localDateString, todayDateOnly } from "./date.ts";
+import { localDateString, monthYearToDate, todayDateOnly } from "./date.ts";
 import { parseTmdbSeasons, type TmdbSeasonEntry } from "./tmdb-seasons.ts";
 import { parseSeasonStatuses } from "./watched-seasons.ts";
 import {
@@ -457,7 +457,9 @@ async function applyShowStatusRaw(tx: Tx, dramaId: string, target: ViewingStatus
     for (const seasonNumber of seasons) {
       await createViewing(tx, {
         dramaId, seasonNumber, status: "COMPLETED", isRewatch: completed.has(seasonNumber),
-        finishedAt: explicitDate && seasonNumber !== highest ? null : closeDate, datesApproximate: true,
+        finishedAt: explicitDate && seasonNumber !== highest ? null : closeDate,
+        // Only a date you chose exactly ("Just finished") is exact, and only on the highest season.
+        datesApproximate: !(approximate === false && seasonNumber === highest),
       });
     }
   } else {
@@ -478,6 +480,26 @@ async function applyShowStatusRaw(tx: Tx, dramaId: string, target: ViewingStatus
       isRewatch: await seasonHasCompletion(tx, dramaId, seasonNumber),
     });
   }
+}
+
+/**
+ * "When did you finish?" from the Watched button (Phase 5.5): just now
+ * (today, exact), a month and year (approximate), or not remembered (no date).
+ */
+export type FinishChoice = { kind: "today" } | { kind: "month"; month: number; year: number } | { kind: "unknown" };
+
+/** Validates a FinishChoice from the browser and turns it into setShowStatus options. */
+export function finishChoiceOptions(choice: unknown, now = new Date()): ShowStatusOptions {
+  const kind = (choice as { kind?: unknown } | null)?.kind;
+  if (kind === "today") return { finishedAt: todayDateOnly(now), approximate: false };
+  if (kind === "unknown") return { finishedAt: null, approximate: true };
+  if (kind === "month") {
+    const { month, year } = choice as { month: unknown; year: unknown };
+    if (!Number.isInteger(month) || (month as number) < 1 || (month as number) > 12 || !Number.isInteger(year) || (year as number) < 1950) throw new ActionError("Invalid finish month");
+    if ((year as number) * 12 + (month as number) > now.getFullYear() * 12 + now.getMonth() + 1) throw new ActionError("The finish month is in the future.");
+    return { finishedAt: monthYearToDate(month as number, year as number), approximate: true };
+  }
+  throw new ActionError("Invalid finish date");
 }
 
 export async function setShowStatus(tx: Tx, dramaId: string, target: ViewingStatus, options?: ShowStatusOptions): Promise<ShowState> {

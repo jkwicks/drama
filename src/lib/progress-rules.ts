@@ -189,3 +189,18 @@ export function trackerLabel(tracker: Pick<EpisodeTracker, "seasonNumber" | "las
   if (!tracker.lastEpisode) return `${season} · not started${tracker.episodeCount ? ` · ${tracker.episodeCount} eps` : ""}`;
   return `${season} · E${tracker.lastEpisode}${tracker.episodeCount ? ` / ${tracker.episodeCount}` : ""}`;
 }
+
+/**
+ * "Watching" on a multi-season show asks which season (Phase 5.5). The
+ * choices are the aired seasons; the default is the season you'd resume:
+ * the lowest planned one, else the lowest one never completed (season 1 for
+ * a new show, owner's decision 3 Dec 2026), else season 1 for a rewatch.
+ * With fewer than two aired seasons there is nothing to ask.
+ */
+export function watchingSeasonChoice(viewings: readonly ViewingSummary[], seasons: readonly SeasonInfo[], today: string): { seasons: number[]; defaultSeason: number } {
+  const aired = seasons.filter((s) => s.airDate !== null && s.airDate <= today).map((s) => s.n).sort((a, b) => a - b);
+  const planned = viewings.filter((v) => v.status === "PLAN_TO_WATCH").map((v) => v.seasonNumber).sort((a, b) => a - b);
+  const candidates = [...planned, currentSeason(viewings, seasons.map((s) => s.n))];
+  const defaultSeason = candidates.find((n) => aired.includes(n)) ?? aired[0] ?? 1;
+  return { seasons: aired, defaultSeason };
+}

@@ -8,7 +8,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { ActionError, runAction, type ActionResult } from "@/lib/action-result";
 import * as progress from "@/lib/progress";
-import type { EpisodeResult, ShowState } from "@/lib/progress";
+import type { EpisodeResult, FinishChoice, ShowState } from "@/lib/progress";
 import { VIEWING_STATUSES, type ViewingStatus } from "@/lib/progress-rules";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -135,11 +135,12 @@ export async function deleteViewing(viewingId: string): Promise<ActionResult<Sho
   });
 }
 
-/** The card's status dropdown. */
-export async function setShowStatus(dramaId: string, status: ViewingStatus): Promise<ActionResult<ShowState>> {
+/** The status buttons and menus. `finished` (Watched only) says when you finished (Phase 5.5). */
+export async function setShowStatus(dramaId: string, status: ViewingStatus, finished?: FinishChoice): Promise<ActionResult<ShowState>> {
   return write("setShowStatus", async (tx) => {
     progress.validRecordId(dramaId, "drama ID");
     validStatus(status);
-    return progress.setShowStatus(tx, dramaId, status);
+    if (finished !== undefined && status !== "COMPLETED") throw new ActionError("Only Watched takes a finish date");
+    return progress.setShowStatus(tx, dramaId, status, finished !== undefined ? progress.finishChoiceOptions(finished) : undefined);
   });
 }

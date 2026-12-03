@@ -142,18 +142,37 @@ export async function setDramaLiked(id: string, liked: boolean) {
  * the result says so instead. A removed title is restored with the requested
  * status and a fresh queue position (the end, or the top with `topOfQueue`).
  */
+/** Phase 5.5: the season to start when adding as Watching, and when you finished when adding as Watched. */
+export interface AddOptions {
+  seasonNumber?: number;
+  finished?: progress.FinishChoice;
+}
+
 export async function addDramaFromTmdb(
   suggestion: DramaSuggestion,
-  status: typeof WatchStatus.PLAN_TO_WATCH | typeof WatchStatus.COMPLETED,
+  status: typeof WatchStatus.PLAN_TO_WATCH | typeof WatchStatus.WATCHING | typeof WatchStatus.COMPLETED,
   liked?: boolean,
   topOfQueue = false,
+  options: AddOptions = {},
 ): Promise<ActionResult<AddDramaResult>> {
   return runAction("addDramaFromTmdb", async () => {
     validSuggestion(suggestion); validStatus(status);
-    if (status !== WatchStatus.PLAN_TO_WATCH && status !== WatchStatus.COMPLETED) throw new ActionError("Invalid add status");
+    if ((status as WatchStatus) === WatchStatus.DROPPED) throw new ActionError("Invalid add status");
     if (liked !== undefined) validBoolean(liked);
     validBoolean(topOfQueue);
     if (topOfQueue && status !== WatchStatus.PLAN_TO_WATCH) throw new ActionError("Only watchlist titles can be prioritized");
+    if (!options || typeof options !== "object") throw new ActionError("Invalid add options");
+    if (options.seasonNumber !== undefined) {
+      if (status !== WatchStatus.WATCHING) throw new ActionError("Only Watching takes a season");
+      progress.validSeasonNumber(options.seasonNumber);
+    }
+    if (options.finished !== undefined && status !== WatchStatus.COMPLETED) throw new ActionError("Only Watched takes a finish date");
+    const finish = options.finished !== undefined ? progress.finishChoiceOptions(options.finished) : undefined;
+    // Watching starts the chosen season, or the current one (season 1 for a new show).
+    const applyStatus = async (tx: Prisma.TransactionClient, id: string) => {
+      if (status === WatchStatus.WATCHING && options.seasonNumber !== undefined) await progress.startViewing(tx, id, options.seasonNumber);
+      else await progress.setShowStatus(tx, id, status, finish);
+    };
 
     // Answer "already in library" without TMDB, so it works during an outage.
     const known = await prisma.drama.findUnique({ where: { tmdbId: suggestion.tmdbId }, select: { id: true, status: true, removedAt: true } });
@@ -175,7 +194,7 @@ export async function addDramaFromTmdb(
         });
         id = current.id;
         // Keeps the history: nothing changes if it already has this status.
-        await progress.setShowStatus(tx, id, status);
+        await applyStatus(tx, id);
       } else {
         if (!enriched) throw new ActionError("Your library changed while adding. Please retry.");
         ({ id } = await tx.drama.create({
@@ -186,8 +205,9 @@ export async function addDramaFromTmdb(
           },
         }));
         if (enriched.credits) await replaceDramaCredits(tx, id, enriched.credits, new Date());
-        // "Watched": Completed viewings for every aired season, finished today (approximate).
-        if (status === WatchStatus.COMPLETED) await progress.setShowStatus(tx, id, status);
+        // "Watched": Completed viewings for every aired season, the highest finished
+        // on the chosen date (today, approximate, when none is given). "Watching": the chosen season.
+        if (status !== WatchStatus.PLAN_TO_WATCH) await applyStatus(tx, id);
       }
       if (topOfQueue) await moveToTopOfQueue(tx, id);
       return { alreadyInLibrary: false, id, restored: Boolean(current) };

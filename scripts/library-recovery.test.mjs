@@ -270,6 +270,29 @@ test('Adding a new title as Watched records a Completed viewing with a date-only
   assert.equal(await prisma.viewing.count({ where: { dramaId: planned.id } }), 0, 'a watchlist add needs no viewing');
 });
 
+test('Phase 5.5: add as Watching starts the chosen season; Watched takes when you finished', async () => {
+  const { actions, prisma } = await setup();
+  const watching = await actions.addDramaFromTmdb(show(20), 'WATCHING', undefined, false, { seasonNumber: 2 });
+  const viewings = await prisma.viewing.findMany({ where: { dramaId: watching.id } });
+  assert.deepEqual(viewings.map(v => [v.seasonNumber, v.status]), [[2, 'WATCHING']]);
+  assert.equal((await tracking(prisma, watching.id)).status, 'WATCHING');
+  const plain = await actions.addDramaFromTmdb(show(21), 'WATCHING');
+  assert.deepEqual((await prisma.viewing.findMany({ where: { dramaId: plain.id } })).map(v => [v.seasonNumber, v.status]), [[1, 'WATCHING']], 'no season given: season 1');
+
+  const viewingOf = async id => (await prisma.viewing.findMany({ where: { dramaId: id } }))[0];
+  const month = await actions.addDramaFromTmdb(show(22), 'COMPLETED', undefined, false, { finished: { kind: 'month', month: 3, year: 2024 } });
+  assert.equal((await viewingOf(month.id)).finishedAt.toISOString(), '2024-03-01T00:00:00.000Z');
+  assert.equal((await viewingOf(month.id)).datesApproximate, true);
+  const today = await actions.addDramaFromTmdb(show(23), 'COMPLETED', undefined, false, { finished: { kind: 'today' } });
+  assert.equal((await viewingOf(today.id)).datesApproximate, false, 'just finished is exact');
+  const unknown = await actions.addDramaFromTmdb(show(24), 'COMPLETED', undefined, false, { finished: { kind: 'unknown' } });
+  assert.equal((await viewingOf(unknown.id)).finishedAt, null);
+  assert.equal((await tracking(prisma, unknown.id)).lastWatched, null);
+  await assert.rejects(actions.addDramaFromTmdb(show(25), 'COMPLETED', undefined, false, { finished: { kind: 'month', month: 13, year: 2024 } }), /Invalid finish month/);
+  await assert.rejects(actions.addDramaFromTmdb(show(25), 'COMPLETED', undefined, false, { finished: { kind: 'month', month: 1, year: 2999 } }), /in the future/);
+  assert.equal(await prisma.drama.count({ where: { tmdbId: 25 } }), 0);
+});
+
 test('Backfill skips titles already in the library and restores removed ones without losing dates', async () => {
   const { actions, prisma } = await setup();
   await actions.importLibrary(backup([

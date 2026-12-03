@@ -18,7 +18,7 @@ import { History } from "@/components/title/history"
 import { CastRow } from "@/components/title/cast-row"
 import { SimilarRail } from "@/components/title/similar-rail"
 import { countryName } from "@/lib/regions"
-import { trackerFor } from "@/lib/progress-rules"
+import { trackerFor, watchingSeasonChoice } from "@/lib/progress-rules"
 import { localDateString } from "@/lib/date"
 import { EpisodeTracker } from "@/components/tracking/episode-tracker"
 import { ExternalLinks } from "@/components/person/external-links"
@@ -121,7 +121,7 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
   }
   const overview = details?.overview ?? stored?.overview ?? null
   const seasons = details?.seasons ?? parseTmdbSeasons(library?.tmdbSeasons).map(s => ({
-    seasonNumber: s.n, name: s.name ?? `Season ${s.n}`, episodeCount: s.episodes, airYear: s.airDate ? Number(s.airDate.slice(0, 4)) : null, posterPath: null,
+    seasonNumber: s.n, name: s.name ?? `Season ${s.n}`, episodeCount: s.episodes, airYear: s.airDate ? Number(s.airDate.slice(0, 4)) : null, airDate: s.airDate, posterPath: null,
   }))
   // Library titles use the stored cast (DramaCredit); others the live TMDB credits.
   const libraryCast: CreditEntry[] = (library?.credits ?? []).map(credit => ({
@@ -129,6 +129,15 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
     character: credit.character, order: credit.order, episodeCount: credit.episodeCount,
   }))
   const cast = libraryCast.length ? libraryCast : details?.cast ?? []
+  // Watching asks which aired season (Phase 5.5); TMDB's live list, else the stored one.
+  const seasonInfo = details?.seasons.length
+    ? details.seasons.map(s => ({ n: s.seasonNumber, episodes: s.episodeCount, airDate: s.airDate, name: s.name }))
+    : parseTmdbSeasons(library?.tmdbSeasons)
+  const choice = watchingSeasonChoice(library?.viewings ?? [], seasonInfo, localDateString())
+  const watchingChoice = {
+    seasons: choice.seasons.map(n => ({ n, name: seasonInfo.find(s => s.n === n)?.name ?? `Season ${n}` })),
+    defaultSeason: choice.defaultSeason,
+  }
   // The season in progress, or the next one to watch (Phase 5.3). None for a dropped show.
   const tracker = library && library.status !== "DROPPED"
     ? trackerFor(library.id, library.viewings, parseTmdbSeasons(library.tmdbSeasons), localDateString(), true)
@@ -146,7 +155,7 @@ export default async function TitlePage({ params }: PageProps<"/title/[tmdbId]">
   return (
     <article className="flex flex-col">
       <TitleHero data={hero} menu={library ? <TitleMenu drama={{ id: library.id, title: library.title, status: library.status, lastWatched: library.lastWatched }} /> : undefined}>
-        <ActionBar className="mt-2"
+        <ActionBar className="mt-2" watchingChoice={watchingChoice}
           title={{ tmdbId, title: hero.title, originalTitle: hero.originalTitle, posterPath: hero.posterPath, releaseYear: hero.releaseYear, country: hero.country as "KR" | "CN" | "OTHER" }}
           library={library ? { id: library.id, status: library.status, liked: library.liked, rating: library.rating } : null} />
         {tracker && (

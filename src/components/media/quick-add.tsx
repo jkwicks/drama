@@ -3,37 +3,33 @@
 import * as React from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { BookmarkIcon, CheckIcon, HeartIcon, Loader2Icon } from "lucide-react"
-import { addDramaFromTmdb, setDramaLiked } from "@/app/actions"
-import { setShowStatus } from "@/app/actions/progress"
+import { BookmarkIcon, CheckIcon, Loader2Icon, PlayIcon } from "lucide-react"
+import { addDramaFromTmdb, type AddOptions } from "@/app/actions"
+import { setShowStatus, startViewing } from "@/app/actions/progress"
+import { getWatchingSeasons, type SeasonChoice } from "@/app/actions/seasons"
 import { unwrap } from "@/lib/action-result"
 import { WatchStatus } from "@/generated/prisma/enums"
-import { STATUS_LABELS, alreadyInLibraryLabel } from "@/lib/labels"
+import { STATUS_LABELS } from "@/lib/labels"
 import type { DramaSuggestion } from "@/lib/tmdb"
 import { cn } from "@/lib/utils"
 import { useMutationFeedback } from "@/components/mutation-feedback"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { FinishedPicker, SeasonPicker } from "@/components/tracking/status-pickers"
 
-type QuickAction = "plan" | "watched" | "watchedLiked"
+type QuickStatus = typeof WatchStatus.PLAN_TO_WATCH | typeof WatchStatus.WATCHING | typeof WatchStatus.COMPLETED
 
-// `liked` is left out for Watchlist, so planning a rewatch keeps your like (Phase 1.5).
-const ACTIONS: Record<QuickAction, { status: typeof WatchStatus.PLAN_TO_WATCH | typeof WatchStatus.COMPLETED; liked?: boolean; label: string; icon: typeof BookmarkIcon }> = {
-  plan: { status: WatchStatus.PLAN_TO_WATCH, label: "Add to watchlist", icon: BookmarkIcon },
-  watched: { status: WatchStatus.COMPLETED, liked: false, label: "Mark watched", icon: CheckIcon },
-  watchedLiked: { status: WatchStatus.COMPLETED, liked: true, label: "Mark watched and liked", icon: HeartIcon },
-}
-
-function actionFor(library: { status: WatchStatus; liked: boolean } | null): QuickAction | null {
-  if (!library) return null
-  if (library.status === WatchStatus.COMPLETED) return library.liked ? "watchedLiked" : "watched"
-  if (library.status === WatchStatus.PLAN_TO_WATCH) return "plan"
-  return null
-}
+const ACTIONS: { status: QuickStatus; label: string; short: string; icon: typeof BookmarkIcon }[] = [
+  { status: WatchStatus.PLAN_TO_WATCH, label: "Add to watchlist", short: "Watchlist", icon: BookmarkIcon },
+  { status: WatchStatus.WATCHING, label: "Watching", short: "Watching", icon: PlayIcon },
+  { status: WatchStatus.COMPLETED, label: "Mark watched", short: "Watched", icon: CheckIcon },
+]
 
 /**
- * Quick Watchlist / Watched / Watched-and-liked buttons for TMDB results
- * (Browse and Search). Adding never changes a title already in your library
- * (Phase 1 rule). Watching and Dropped titles show their status instead,
- * linking to the title page. Phase 5 adds Watching.
+ * Quick Watchlist / Watching / Watched buttons for TMDB results (Search and
+ * Browse, Phase 5.5). Watching on a show with two or more aired seasons asks
+ * which season; Watched asks when you finished. A title someone else added
+ * meanwhile opens its title page instead of being added again (Phase 1 rule).
+ * A Dropped title links to its page.
  */
 export function QuickAdd({ title, library: saved, compact = false }: {
   title: DramaSuggestion
@@ -43,37 +39,43 @@ export function QuickAdd({ title, library: saved, compact = false }: {
   const router = useRouter()
   const feedback = useMutationFeedback()
   const [library, setLibrary] = React.useState(saved)
-  const [pending, setPending] = React.useState<QuickAction | null>(null)
-  const [notice, setNotice] = React.useState<string | null>(null)
-  const active = actionFor(library)
+  const [pending, setPending] = React.useState<QuickStatus | null>(null)
+  const [picker, setPicker] = React.useState<{ kind: "season"; choice: SeasonChoice } | { kind: "finished" } | null>(null)
 
-  async function choose(action: QuickAction) {
-    if (pending || active === action) return
-    const { status, liked } = ACTIONS[action]
-    setPending(action); feedback.clear(); setNotice(null)
+  async function save(status: QuickStatus, options: AddOptions = {}) {
+    setPicker(null); setPending(status); feedback.clear()
     try {
       if (library) {
-        unwrap(await setShowStatus(library.id, status))
-        if (liked !== undefined) unwrap(await setDramaLiked(library.id, liked))
-        setLibrary({ ...library, status, liked: liked ?? library.liked })
+        if (options.seasonNumber !== undefined) unwrap(await startViewing(library.id, options.seasonNumber))
+        else unwrap(await setShowStatus(library.id, status, options.finished))
+        setLibrary({ ...library, status })
       } else {
-        const result = unwrap(await addDramaFromTmdb(title, status, liked))
-        if (result.alreadyInLibrary) {
-          setLibrary({ id: result.id, status: result.status, liked: false })
-          setNotice(alreadyInLibraryLabel(result.status))
-          return
-        }
-        setLibrary({ id: result.id, status, liked: liked ?? false })
+        const result = unwrap(await addDramaFromTmdb(title, status as typeof WatchStatus.PLAN_TO_WATCH, undefined, false, options))
+        if (result.alreadyInLibrary) { router.push(`/title/${title.tmdbId}`); return }
+        setLibrary({ id: result.id, status, liked: false })
       }
       router.refresh()
     } catch (error) {
-      feedback.fail(() => void choose(action), error)
+      feedback.fail(() => void save(status, options), error)
     } finally {
       setPending(null)
     }
   }
 
-  if (library && (library.status === WatchStatus.WATCHING || library.status === WatchStatus.DROPPED)) {
+  async function choose(status: QuickStatus) {
+    if (pending || library?.status === status) return
+    if (status === WatchStatus.COMPLETED) { setPicker({ kind: "finished" }); return }
+    if (status === WatchStatus.WATCHING) {
+      setPending(status)
+      // If the seasons can't be loaded, start the default season rather than block.
+      const choice = await getWatchingSeasons(title.tmdbId).then(r => (r.ok ? r.data : null), () => null)
+      setPending(null)
+      if (choice && choice.seasons.length > 1) { setPicker({ kind: "season", choice }); return }
+    }
+    await save(status)
+  }
+
+  if (library?.status === WatchStatus.DROPPED) {
     return (
       <Link href={`/title/${title.tmdbId}`} className="flex min-h-11 items-center justify-center rounded-lg text-xs font-medium ring-1 ring-white/12 hover:bg-muted">
         {STATUS_LABELS[library.status]}: change on its page
@@ -84,23 +86,31 @@ export function QuickAdd({ title, library: saved, compact = false }: {
   return (
     <div className="flex flex-col gap-1">
       <div role="group" aria-label={`Add ${title.title}`} className="flex gap-1.5">
-        {(Object.keys(ACTIONS) as QuickAction[]).map(action => {
-          const { label, icon: Icon } = ACTIONS[action]
-          const on = active === action
-          return (
-            <button key={action} type="button" aria-pressed={on} aria-label={label} title={label} disabled={pending !== null}
-              onClick={() => void choose(action)}
-              className={cn("flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg text-xs font-medium ring-1 transition-colors duration-(--dur-fast) disabled:opacity-60",
+        {ACTIONS.map(({ status, label, short, icon: Icon }) => {
+          const on = library?.status === status
+          const kind = status === WatchStatus.WATCHING ? "season" : status === WatchStatus.COMPLETED ? "finished" : null
+          const button = (
+            <button type="button" aria-pressed={on} aria-label={compact ? label : undefined} title={compact ? label : undefined} disabled={pending !== null}
+              onClick={() => void choose(status)}
+              className={cn("flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg px-1 text-xs font-medium ring-1 transition-colors duration-(--dur-fast) disabled:opacity-60",
                 on ? "bg-primary/18 text-foreground ring-primary" : "text-muted-foreground ring-white/12 hover:bg-muted hover:text-foreground")}>
-              {pending === action ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" />
-                : <Icon className={cn("size-4", action === "watchedLiked" && "text-rose-400")} fill={on && action !== "watched" ? "currentColor" : "none"} aria-hidden="true" />}
-              {!compact && action === "plan" && <span>Watchlist</span>}
-              {!compact && action === "watched" && <span>Watched</span>}
+              {pending === status ? <Loader2Icon className="size-4 animate-spin" aria-hidden="true" />
+                : <Icon className="size-4" fill={on && status === WatchStatus.PLAN_TO_WATCH ? "currentColor" : "none"} aria-hidden="true" />}
+              {!compact && <span>{short}</span>}
             </button>
+          )
+          if (!kind) return <React.Fragment key={status}>{button}</React.Fragment>
+          return (
+            <Popover key={status} open={picker?.kind === kind} onOpenChange={open => { if (!open) setPicker(null) }}>
+              <PopoverTrigger render={button} />
+              <PopoverContent align="end" className="w-72 bg-surface-2 p-3 ring-white/10">
+                {picker?.kind === "season" && <SeasonPicker choice={picker.choice} onPick={seasonNumber => void save(status, { seasonNumber })} />}
+                {picker?.kind === "finished" && <FinishedPicker onPick={finished => void save(status, { finished })} />}
+              </PopoverContent>
+            </Popover>
           )
         })}
       </div>
-      {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
       {feedback.message}
     </div>
   )

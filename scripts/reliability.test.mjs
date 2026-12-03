@@ -54,7 +54,9 @@ test('Invalid action payloads fail before any write or enrichment', async () => 
     () => api.addDramaFromTmdb({ ...suggestion, tmdbId: -1 }, status.COMPLETED),
     () => api.addDramaFromTmdb({ ...suggestion, country: 'invalid' }, status.COMPLETED),
     () => api.addDramaFromTmdb({ ...suggestion, title: '' }, status.COMPLETED),
-    () => api.addDramaFromTmdb(suggestion, status.WATCHING),
+    () => api.addDramaFromTmdb(suggestion, status.DROPPED),
+    () => api.addDramaFromTmdb(suggestion, status.COMPLETED, undefined, false, { seasonNumber: 2 }),
+    () => api.addDramaFromTmdb(suggestion, status.PLAN_TO_WATCH, undefined, false, { finished: { kind: 'today' } }),
   ]) await rejected(call);
   assert.equal(writes, 0);
 });

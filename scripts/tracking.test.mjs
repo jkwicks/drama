@@ -115,3 +115,33 @@ test('setWatchedThrough (Set episode…): fills in undated episodes, completes o
   assert.equal((await prisma.episodeWatch.findFirstOrThrow({ where: { episodeNumber: 4 } })).watchedAt !== null, true, 'the dated episode keeps its date');
   await assert.rejects(run(progress.setWatchedThrough, planned.id, 6), /already completed/);
 });
+
+test('watchingSeasonChoice: aired seasons, defaulting to the season you would resume', () => {
+  const v = (id, seasonNumber, status) => ({ id, seasonNumber, status, createdAt: at(id.charCodeAt(0)) });
+  const choose = (viewings) => rules.watchingSeasonChoice(viewings, SEASONS, TODAY);
+  assert.deepEqual(choose([]), { seasons: [1, 2], defaultSeason: 1 }, 'a new show starts at season 1; season 3 has not aired');
+  assert.deepEqual(choose([v('a', 1, 'COMPLETED')]).defaultSeason, 2);
+  assert.deepEqual(choose([v('a', 1, 'COMPLETED'), v('b', 2, 'COMPLETED')]).defaultSeason, 1, 'all aired seasons done: a rewatch of season 1');
+  assert.deepEqual(choose([v('a', 2, 'PLAN_TO_WATCH')]).defaultSeason, 2, 'a planned season first');
+  assert.deepEqual(rules.watchingSeasonChoice([], [{ n: 1, episodes: 8, airDate: '2030-01-01' }], TODAY), { seasons: [], defaultSeason: 1 });
+});
+
+test('finishChoiceOptions: today is exact, a month is approximate, unknown has no date', () => {
+  const now = new Date(2026, 11, 3, 21, 0);
+  assert.deepEqual(progress.finishChoiceOptions({ kind: 'today' }, now), { finishedAt: new Date('2026-12-03T00:00:00.000Z'), approximate: false });
+  assert.deepEqual(progress.finishChoiceOptions({ kind: 'month', month: 12, year: 2026 }, now), { finishedAt: new Date('2026-12-01T00:00:00.000Z'), approximate: true });
+  assert.deepEqual(progress.finishChoiceOptions({ kind: 'unknown' }, now), { finishedAt: null, approximate: true });
+  assert.throws(() => progress.finishChoiceOptions({ kind: 'month', month: 1, year: 2027 }, now), /in the future/);
+  assert.throws(() => progress.finishChoiceOptions({ kind: 'month', month: 0, year: 2020 }, now), /Invalid finish month/);
+  assert.throws(() => progress.finishChoiceOptions(null, now), /Invalid finish date/);
+});
+
+test('setShowStatus Watched with Just finished: the open viewing closes today, exactly', async () => {
+  const { prisma, id, run } = await setup({ tmdbSeasons: seasonsJson([1, 8]) });
+  await run(progress.startViewing, id, 1);
+  await run(progress.setShowStatus, id, 'COMPLETED', progress.finishChoiceOptions({ kind: 'today' }));
+  const viewing = await prisma.viewing.findFirstOrThrow();
+  assert.equal(viewing.status, 'COMPLETED');
+  assert.equal(viewing.datesApproximate, false);
+  assert.ok(viewing.finishedAt);
+});
